@@ -11,6 +11,7 @@ It never switches layouts or rewrites text on its own. You press the shortcut wh
 - **Switch layout.** After each conversion, the app selects the other keyboard layout.
 - **Customizable shortcut.** The default is ⌃⌘ (Control + Command). You can record a different shortcut in Settings, including modifier-only shortcuts.
 - **Start on login.** Optional, set in Settings.
+- **Updates without reinstalling.** The app checks its GitHub releases once a day (a menu item checks on demand). When a newer version exists, it downloads the disk image, replaces itself and reopens. Settings has the switch for automatic checks.
 
 Conversion maps the keys of one layout to the keys of the next layout in your enabled input sources. Digits, punctuation that is the same on both layouts, emoji, and Option-key symbols pass through unchanged.
 
@@ -81,10 +82,14 @@ Settings has a **Convert selections in every app** switch, on by default. It is 
 | `LiteSwitcher/KeyboardLayout.swift` | Reads layouts through Text Input Sources and builds the converter |
 | `LiteSwitcher/TextInput.swift` | Types replacement text and presses ⌘C for the clipboard fallback |
 | `LiteSwitcher/SelectionReader.swift` | Reads the selection: Accessibility first, then ⌘C, off the main thread |
+| `LiteSwitcher/UpdateChecker.swift` | Asks GitHub for the latest release and decides whether it is newer |
+| `LiteSwitcher/UpdateInstaller.swift` | Downloads, verifies, swaps and reopens the app |
+| `LiteSwitcher/UpdateController.swift` | Daily check, update alert, and Settings status |
+| `LiteSwitcher/AppVersion.swift` | Version parsing and comparison |
 | `LiteSwitcher/Hotkey.swift` | Shortcut model |
 | `LiteSwitcher/AppSettings.swift` | Saved preferences, shortcut recording, and launch-at-login |
 | `LiteSwitcher/SettingsView.swift` | Settings window, with the version and a Quit button |
-| `LiteSwitcherTests/` | Unit tests for the converter, the typing buffer, selection reading, shortcuts and settings |
+| `LiteSwitcherTests/` | Unit tests for the converter, the typing buffer, selection reading, updates, shortcuts and settings |
 | `make-dmg.sh` | Release build and DMG packaging |
 | `dmg/settings.py` | dmgbuild window layout for the installer |
 | `dmg/make-background.py` | Draws the installer background (needs Pillow) |

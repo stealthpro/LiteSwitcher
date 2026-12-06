@@ -3,6 +3,7 @@ import SwiftUI
 
 struct SettingsView: View {
     @ObservedObject var settings: AppSettings
+    @ObservedObject var updates: UpdateController
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
     @State private var loginNeedsApproval = LaunchAtLogin.requiresApproval
     @State private var loginError: String?
@@ -61,7 +62,23 @@ struct SettingsView: View {
             }
 
             Section {
+                Toggle("Check for updates automatically", isOn: $settings.automaticallyChecksForUpdates)
                 LabeledContent("Version", value: appVersion)
+                HStack {
+                    Text(updates.statusText ?? " ")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Check Now") {
+                        updates.checkForUpdates(userInitiated: true)
+                    }
+                    .disabled(updates.isBusy)
+                }
+            } footer: {
+                Text("A new version is downloaded from the GitHub releases, installed over this one, and the app reopens. macOS asks for Accessibility permission again after an update.")
+            }
+
+            Section {
                 HStack {
                     Spacer()
                     Button("Quit LiteSwitcher") {

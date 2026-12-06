@@ -8,6 +8,8 @@ import ServiceManagement
 final class AppSettings: ObservableObject {
     private static let hotkeyKey = "switchHotkey"
     private static let clipboardSelectionKey = "readSelectionViaClipboard"
+    private static let automaticUpdatesKey = "automaticallyChecksForUpdates"
+    private static let lastUpdateCheckKey = "lastUpdateCheck"
 
     @Published var hotkey: Hotkey {
         didSet {
@@ -23,7 +25,25 @@ final class AppSettings: ObservableObject {
             defaults.set(readSelectionViaClipboard, forKey: Self.clipboardSelectionKey)
         }
     }
+    /// Whether the app looks for a new release once a day.
+    @Published var automaticallyChecksForUpdates: Bool {
+        didSet {
+            defaults.set(automaticallyChecksForUpdates, forKey: Self.automaticUpdatesKey)
+        }
+    }
     @Published private(set) var isRecordingHotkey = false
+
+    /// When the last update check ran, so the daily check survives a relaunch. Not `@Published`: nothing displays it.
+    var lastUpdateCheck: Date? {
+        get { defaults.object(forKey: Self.lastUpdateCheckKey) as? Date }
+        set {
+            if let newValue {
+                defaults.set(newValue, forKey: Self.lastUpdateCheckKey)
+            } else {
+                defaults.removeObject(forKey: Self.lastUpdateCheckKey)
+            }
+        }
+    }
 
     private let defaults: UserDefaults
     private var recordingMonitor: Any?
@@ -39,6 +59,7 @@ final class AppSettings: ObservableObject {
             hotkey = .defaultShortcut
         }
         readSelectionViaClipboard = defaults.object(forKey: Self.clipboardSelectionKey) as? Bool ?? true
+        automaticallyChecksForUpdates = defaults.object(forKey: Self.automaticUpdatesKey) as? Bool ?? true
     }
 
     func beginRecordingHotkey() {

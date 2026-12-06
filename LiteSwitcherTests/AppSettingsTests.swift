@@ -112,6 +112,40 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(temp.defaults.object(forKey: "readSelectionViaClipboard") as? Bool, false)
     }
 
+    // MARK: - Updates
+
+    func testAutomaticUpdateChecksAreOnByDefault() {
+        let temp = TempDefaults()
+        defer { temp.cleanUp() }
+        let settings = AppSettings(defaults: temp.defaults)
+        XCTAssertTrue(settings.automaticallyChecksForUpdates)
+        XCTAssertNil(settings.lastUpdateCheck)
+    }
+
+    func testTurningAutomaticUpdateChecksOffPersistsIt() {
+        let temp = TempDefaults()
+        defer { temp.cleanUp() }
+        let settings = AppSettings(defaults: temp.defaults)
+
+        settings.automaticallyChecksForUpdates = false
+
+        XCTAssertFalse(AppSettings(defaults: temp.defaults).automaticallyChecksForUpdates)
+    }
+
+    func testTheLastUpdateCheckIsRemembered() {
+        let temp = TempDefaults()
+        defer { temp.cleanUp() }
+        let settings = AppSettings(defaults: temp.defaults)
+        let checked = Date(timeIntervalSince1970: 1_800_000_000)
+
+        settings.lastUpdateCheck = checked
+
+        XCTAssertEqual(AppSettings(defaults: temp.defaults).lastUpdateCheck, checked)
+
+        settings.lastUpdateCheck = nil
+        XCTAssertNil(AppSettings(defaults: temp.defaults).lastUpdateCheck)
+    }
+
     // MARK: - Recording
 
     func testRecordsAKeyCombinationAndStopsRecording() {

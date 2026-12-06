@@ -5,6 +5,8 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let settings = AppSettings()
     private lazy var monitor = KeyboardMonitor(hotkey: settings.hotkey)
+    private lazy var updates = UpdateController(settings: settings)
+    private var updateTimer: Timer?
     private var statusItem: NSStatusItem?
     private var settingsWindow: NSWindow?
     private var subscriptions = Set<AnyCancellable>()
@@ -31,6 +33,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         setUpStatusItem()
         startMonitoring()
+        startCheckingForUpdates()
+    }
+
+    /// A daily check, so a released fix arrives without the user downloading the disk image again. The first check is
+    /// delayed: an app that just started has no reason to hit the network before it is idle.
+    private func startCheckingForUpdates() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 10) { [weak self] in
+            self?.updates.checkAutomaticallyIfDue()
+        }
+        let timer = Timer(timeInterval: 6 * 60 * 60, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updates.checkAutomaticallyIfDue() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        updateTimer = timer
     }
 
     /// Converts the typed word, or the selection, to the other keyboard layout.
@@ -136,6 +152,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "LiteSwitcher")
 
         let menu = NSMenu()
+        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit LiteSwitcher", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
@@ -143,9 +160,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         statusItem = item
     }
 
+    @objc private func checkForUpdates() {
+        updates.checkForUpdates(userInitiated: true)
+    }
+
     @objc private func showSettings() {
         if settingsWindow == nil {
-            let hostingView = NSHostingView(rootView: SettingsView(settings: settings))
+            let hostingView = NSHostingView(rootView: SettingsView(settings: settings, updates: updates))
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 440, height: 300),
                 styleMask: [.titled, .closable],
