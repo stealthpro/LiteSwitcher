@@ -50,15 +50,17 @@ struct SettingsView: View {
                     }
                 }
 
-                Toggle("Convert selections in every app", isOn: $settings.readSelectionViaClipboard)
+                Toggle(isOn: $settings.readSelectionViaClipboard) {
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("Convert selections in apps that don't report them")
+                        Text("Reads them with ⌘C and puts your clipboard back.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .help("In editors that copy the current line when nothing is selected, pressing the shortcut with a bare cursor converts that line.")
             } footer: {
-                Text("Select text, or place the cursor right after the last word you typed, then press the shortcut. The selection, or that word, is converted to the next keyboard layout and the layout is switched. Press Escape while recording the shortcut to cancel.")
-            }
-
-            Section {
-                Text("Apps such as Zed and Chromium-based editors don't share the selected text, so it is read with ⌘C and your clipboard is restored. In editors that copy the current line when nothing is selected, a press with a bare cursor converts that line.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("Select text and press the shortcut, or press it right after the last word you typed. Escape cancels recording the shortcut.")
             }
 
             Section {
@@ -75,7 +77,7 @@ struct SettingsView: View {
                     .disabled(updates.isBusy)
                 }
             } footer: {
-                Text("A new version is downloaded from the GitHub releases, installed over this one, and the app reopens. macOS asks for Accessibility permission again after an update.")
+                Text("Downloads, installs and reopens the app. macOS asks for Accessibility permission again after an update.")
             }
 
             Section {

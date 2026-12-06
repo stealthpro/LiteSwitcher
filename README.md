@@ -70,7 +70,7 @@ Accessibility permission is tied to the app's code signature. After rebuilding, 
 
 The menu bar item shows the app's menu, including Settings and Quit. LiteSwitcher has no Dock icon and no window. The Settings window also shows the app version and has its own Quit button.
 
-Settings has a **Convert selections in every app** switch, on by default. It is what makes selections work in apps that don't report them: the app reads them with ⌘C and restores the clipboard. In an editor that copies the current line when nothing is selected, a press with a bare cursor converts that line, so the switch is there if you would rather it did nothing at all.
+Settings has a **Convert selections in apps that don't report them** switch, on by default. Those apps are read with ⌘C and your clipboard is restored. In an editor that copies the current line when nothing is selected, a press with a bare cursor converts that line, so the switch is there if you would rather it did nothing at all.
 
 ## Project layout
 
