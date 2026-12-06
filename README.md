@@ -6,7 +6,7 @@ It never switches layouts or rewrites text on its own. You press the shortcut wh
 
 ## Features
 
-- **Convert a selection.** Select text and press the shortcut. The text is converted and the selection is cleared. Each word is converted to the other layout, so mixed-language text converts in both directions.
+- **Convert a selection.** Select text and press the shortcut. The text is converted and the selection is cleared. Each word is converted to the other layout, so mixed-language text converts in both directions. Apps that keep the selected text to themselves (Zed, Chromium-based editors such as DeepSeek Harness) are handled by copying the selection with ⌘C and putting your clipboard back.
 - **Convert typed text.** With no selection, the shortcut converts the text you typed since your last click, Enter, Tab, Escape, navigation key, or shortcut. The result is remembered, so pressing the shortcut again converts it back.
 - **Switch layout.** After each conversion, the app selects the other keyboard layout.
 - **Customizable shortcut.** The default is ⌃⌘ (Control + Command). You can record a different shortcut in Settings, including modifier-only shortcuts.
@@ -69,6 +69,8 @@ Accessibility permission is tied to the app's code signature. After rebuilding, 
 
 The menu bar item shows the app's menu, including Settings and Quit. LiteSwitcher has no Dock icon and no window. The Settings window also shows the app version and has its own Quit button.
 
+Settings has a **Convert selections in every app** switch, on by default. It is what makes selections work in apps that don't report them: the app reads them with ⌘C and restores the clipboard. In an editor that copies the current line when nothing is selected, a press with a bare cursor converts that line, so the switch is there if you would rather it did nothing at all.
+
 ## Project layout
 
 | File | Purpose |
@@ -77,11 +79,12 @@ The menu bar item shows the app's menu, including Settings and Quit. LiteSwitche
 | `LiteSwitcher/main.swift` | Entry point; creates the app delegate |
 | `LiteSwitcher/KeyboardMonitor.swift` | Event tap, shortcut matching, and the typing buffer |
 | `LiteSwitcher/KeyboardLayout.swift` | Reads layouts through Text Input Sources and builds the converter |
-| `LiteSwitcher/TextInput.swift` | Types replacement text and reads selections through Accessibility |
+| `LiteSwitcher/TextInput.swift` | Types replacement text and presses ⌘C for the clipboard fallback |
+| `LiteSwitcher/SelectionReader.swift` | Reads the selection: Accessibility first, then ⌘C, off the main thread |
 | `LiteSwitcher/Hotkey.swift` | Shortcut model |
 | `LiteSwitcher/AppSettings.swift` | Saved preferences, shortcut recording, and launch-at-login |
 | `LiteSwitcher/SettingsView.swift` | Settings window, with the version and a Quit button |
-| `LiteSwitcherTests/` | Unit tests for the converter, the typing buffer, shortcuts and settings |
+| `LiteSwitcherTests/` | Unit tests for the converter, the typing buffer, selection reading, shortcuts and settings |
 | `make-dmg.sh` | Release build and DMG packaging |
 | `dmg/settings.py` | dmgbuild window layout for the installer |
 | `dmg/make-background.py` | Draws the installer background (needs Pillow) |

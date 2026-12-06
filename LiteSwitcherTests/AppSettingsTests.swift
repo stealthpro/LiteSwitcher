@@ -93,6 +93,25 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertEqual(AppSettings(defaults: temp.defaults).hotkey, changed)
     }
 
+    // MARK: - Selection fallback
+
+    func testReadingSelectionsWithTheClipboardIsOnByDefault() {
+        let temp = TempDefaults()
+        defer { temp.cleanUp() }
+        XCTAssertTrue(AppSettings(defaults: temp.defaults).readSelectionViaClipboard)
+    }
+
+    func testTurningTheClipboardFallbackOffPersistsIt() {
+        let temp = TempDefaults()
+        defer { temp.cleanUp() }
+        let settings = AppSettings(defaults: temp.defaults)
+
+        settings.readSelectionViaClipboard = false
+
+        XCTAssertFalse(AppSettings(defaults: temp.defaults).readSelectionViaClipboard)
+        XCTAssertEqual(temp.defaults.object(forKey: "readSelectionViaClipboard") as? Bool, false)
+    }
+
     // MARK: - Recording
 
     func testRecordsAKeyCombinationAndStopsRecording() {

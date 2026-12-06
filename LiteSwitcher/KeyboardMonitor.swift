@@ -12,6 +12,11 @@ final class KeyboardMonitor {
     var typedWord = ""
     /// True right after a conversion, when `typedWord` holds the converted text rather than typing.
     private var typedWordIsConverted = false
+    /// True when the last thing the user did probably selected text: a drag, a double or triple click, Shift with a
+    /// caret key or with a click, or Select All. The selection itself cannot be read in every app, and the fallback
+    /// for those presses ⌘C, which in some editors copies the current line when nothing is selected. Keeping track of
+    /// the gesture keeps that fallback off a bare cursor.
+    private(set) var selectionLikely = false
     var onHotkey: (() -> Void)?
     /// Whether a password field has secure input on. A closure so tests can state the answer themselves.
     var isSecureInputEnabled: () -> Bool = { IsSecureEventInputEnabled() }
@@ -27,7 +32,7 @@ final class KeyboardMonitor {
 
     /// Returns false if the system refused the event tap, which means permissions are missing.
     func start() -> Bool {
-        let events: [CGEventType] = [.keyDown, .flagsChanged, .leftMouseDown, .rightMouseDown, .otherMouseDown]
+        let events: [CGEventType] = [.keyDown, .flagsChanged, .leftMouseDown, .leftMouseDragged, .rightMouseDown, .otherMouseDown]
         let mask = events.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
 
         guard let tap = CGEvent.tapCreate(
@@ -78,8 +83,19 @@ final class KeyboardMonitor {
                 fireHotkey()
             }
 
-        case .leftMouseDown, .rightMouseDown, .otherMouseDown:
+        case .leftMouseDown:
             // The click may have moved the cursor, so the remembered word is no longer before it.
+            typedWord = ""
+            // A second or third click selects a word or a paragraph, and Shift-click extends the selection.
+            let clicks = event.getIntegerValueField(.mouseEventClickState)
+            selectionLikely = clicks >= 2 || event.flags.contains(.maskShift)
+
+        case .leftMouseDragged:
+            // Dragging over text selects it. The tap never sees the drag itself, only that it happened.
+            selectionLikely = true
+
+        case .rightMouseDown, .otherMouseDown:
+            // A right click opens a menu without moving the caret, so it leaves a selection alone.
             typedWord = ""
 
         default:
@@ -120,6 +136,12 @@ final class KeyboardMonitor {
         typedWordIsConverted = true
     }
 
+    /// Whether the last gesture probably selected text. Reading it clears the flag, so one gesture justifies one press.
+    func takeSelectionLikely() -> Bool {
+        defer { selectionLikely = false }
+        return selectionLikely
+    }
+
     private func fireHotkey() {
         // Run after the event callback returns, so the tap never waits on the work below.
         DispatchQueue.main.async { [weak self] in
@@ -134,29 +156,43 @@ final class KeyboardMonitor {
     /// Internal so tests can feed text without building a `CGEvent`. The text is an autoclosure because reading it
     /// copies the event's characters, which is wasted for the keys that only move the cursor or delete.
     func trackTyping(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, text: @autoclosure () -> String) {
+        // Select All is the one shortcut that creates a selection instead of ending one.
+        if modifiers.contains(.command), Int(keyCode) == kVK_ANSI_A {
+            typedWord = ""
+            selectionLikely = true
+            return
+        }
         // Shortcuts and secure input (passwords) are never remembered.
         if !modifiers.isDisjoint(with: [.command, .control]) || isSecureInputEnabled() {
             typedWord = ""
+            selectionLikely = false
             return
         }
         switch Int(keyCode) {
         case kVK_Delete:
             if !typedWord.isEmpty { typedWord.removeLast() }
-        case kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab, kVK_Escape, kVK_ForwardDelete,
-             kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow,
+            selectionLikely = false
+        case kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow,
              kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown:
             typedWord = ""
+            // Shift with a caret key extends the selection; without it the caret only moves and nothing is selected.
+            selectionLikely = modifiers.contains(.shift)
+        case kVK_Return, kVK_ANSI_KeypadEnter, kVK_Tab, kVK_Escape, kVK_ForwardDelete:
+            typedWord = ""
+            selectionLikely = false
         default:
             let typed = text()
             guard !typed.isEmpty else { return } // dead keys produce nothing until the next key
             // Spaces stay in the text so `lastWord` can keep the spaces after a word; control characters (such as Return) end the text.
             if typed.unicodeScalars.contains(where: { $0.value < 0x20 }) {
                 typedWord = ""
+                selectionLikely = false
             } else {
                 // Typing after a conversion starts a new phrase, so the converted text is left out of it.
                 if typedWordIsConverted { typedWord = "" }
                 typedWordIsConverted = false
                 typedWord += typed
+                selectionLikely = false
                 // Keep the buffer bounded without copying it on every key press.
                 if typedWord.count > 1000 { typedWord = String(typedWord.suffix(1000)) }
             }

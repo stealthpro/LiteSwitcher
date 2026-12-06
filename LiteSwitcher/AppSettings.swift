@@ -7,12 +7,20 @@ import ServiceManagement
 @MainActor
 final class AppSettings: ObservableObject {
     private static let hotkeyKey = "switchHotkey"
+    private static let clipboardSelectionKey = "readSelectionViaClipboard"
 
     @Published var hotkey: Hotkey {
         didSet {
             if let data = try? JSONEncoder().encode(hotkey) {
                 defaults.set(data, forKey: Self.hotkeyKey)
             }
+        }
+    }
+    /// Whether a selection that Accessibility can't report may be read with ⌘C. On by default: without it, selections
+    /// in apps that keep their text out of Accessibility (Zed, Chromium-based editors) are not converted at all.
+    @Published var readSelectionViaClipboard: Bool {
+        didSet {
+            defaults.set(readSelectionViaClipboard, forKey: Self.clipboardSelectionKey)
         }
     }
     @Published private(set) var isRecordingHotkey = false
@@ -30,6 +38,7 @@ final class AppSettings: ObservableObject {
         } else {
             hotkey = .defaultShortcut
         }
+        readSelectionViaClipboard = defaults.object(forKey: Self.clipboardSelectionKey) as? Bool ?? true
     }
 
     func beginRecordingHotkey() {

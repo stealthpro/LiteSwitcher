@@ -12,6 +12,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The last converter that was built. Building one translates every key of both layouts, which is wasted
     /// work when the same pair is used again.
     private var cachedConverter: (source: String, target: String, converter: LayoutConverter)?
+    /// True while a press is waiting for the selection, so a second press can't convert stale text.
+    private var isConverting = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         settings.$hotkey
@@ -33,6 +35,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// Converts the typed word, or the selection, to the other keyboard layout.
     private func switchLayout() {
+        // A press that is still reading the selection would fight with the next one over the same text.
+        guard !isConverting else { return }
         guard let source = KeyboardLayout.current(),
               let target = KeyboardLayout.next(after: source) else {
             NSSound.beep()
@@ -49,12 +53,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             // Keep the converted word, so pressing the shortcut again converts it back.
             monitor.rememberConversion(converted)
             KeyInjector.replace(deleting: word.count, with: converted) { target.select() }
-        } else if let selection = SelectionReader.selectedText(), !selection.isEmpty {
-            monitor.typedWord = ""
+            return
+        }
+
+        // The selection is read off the main thread, because an app that answers slowly would otherwise stall the
+        // event tap, and with it keyboard input. Apps that don't report their selection are read with ⌘C, but only
+        // after a gesture that probably selected something: in an editor ⌘C with a bare cursor copies the line.
+        let selectionLikely = monitor.takeSelectionLikely()
+        isConverting = true
+        SelectionReader.read(usingClipboardFallback: settings.readSelectionViaClipboard && selectionLikely) { [weak self] selection in
+            guard let self else { return }
+            self.isConverting = false
+            guard let selection, !selection.isEmpty else {
+                NSSound.beep()
+                return
+            }
+            self.monitor.typedWord = ""
             // Replaces the selection, leaving the cursor at its end with nothing selected.
             KeyInjector.replace(deleting: 0, with: converter.convert(selection)) { target.select() }
-        } else {
-            NSSound.beep()
         }
     }
 

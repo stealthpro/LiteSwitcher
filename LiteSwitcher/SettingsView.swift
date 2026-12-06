@@ -48,8 +48,16 @@ struct SettingsView: View {
                         Button("Reset") { settings.hotkey = .defaultShortcut }
                     }
                 }
+
+                Toggle("Convert selections in every app", isOn: $settings.readSelectionViaClipboard)
             } footer: {
                 Text("Select text, or place the cursor right after the last word you typed, then press the shortcut. The selection, or that word, is converted to the next keyboard layout and the layout is switched. Press Escape while recording the shortcut to cancel.")
+            }
+
+            Section {
+                Text("Apps such as Zed and Chromium-based editors don't share the selected text, so it is read with ⌘C and your clipboard is restored. In editors that copy the current line when nothing is selected, a press with a bare cursor converts that line.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section {

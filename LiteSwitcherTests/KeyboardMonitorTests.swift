@@ -355,4 +355,113 @@ final class KeyboardMonitorTests: XCTestCase {
         drainMainQueue()
         XCTAssertEqual(fired, 0, "a shortcut with a key must not fire from modifiers alone")
     }
+
+    // MARK: - Selection gestures
+
+    private func mouseDown(clicks: Int64 = 1, flags: CGEventFlags = []) -> CGEvent {
+        let event = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: .zero, mouseButton: .left)!
+        event.setIntegerValueField(.mouseEventClickState, value: clicks)
+        event.flags = flags
+        return event
+    }
+
+    private func drag() -> CGEvent {
+        CGEvent(mouseEventSource: nil, mouseType: .leftMouseDragged, mouseCursorPosition: .zero, mouseButton: .left)!
+    }
+
+    private func caretKey(_ keyCode: Int, shift: Bool = false) -> CGEvent {
+        keyDown(UInt16(keyCode), flags: shift ? [.maskShift] : [])
+    }
+
+    func testADragCountsAsASelection() {
+        let monitor = monitor()
+        _ = monitor.handle(.leftMouseDragged, drag())
+        XCTAssertTrue(monitor.takeSelectionLikely())
+    }
+
+    func testReadingTheGestureClearsItSoOneGestureJustifiesOnePress() {
+        let monitor = monitor()
+        _ = monitor.handle(.leftMouseDragged, drag())
+        XCTAssertTrue(monitor.takeSelectionLikely())
+        XCTAssertFalse(monitor.takeSelectionLikely(), "a second press must not reuse the same gesture")
+    }
+
+    func testAPlainClickDoesNotCountAsASelection() {
+        let monitor = monitor()
+        _ = monitor.handle(.leftMouseDragged, drag())
+        _ = monitor.handle(.leftMouseDown, mouseDown())
+        XCTAssertFalse(monitor.takeSelectionLikely(), "a click collapses the selection")
+    }
+
+    func testADoubleClickCountsAsASelection() {
+        let monitor = monitor()
+        _ = monitor.handle(.leftMouseDown, mouseDown(clicks: 2))
+        XCTAssertTrue(monitor.takeSelectionLikely(), "a double click selects a word")
+    }
+
+    func testATripleClickCountsAsASelection() {
+        let monitor = monitor()
+        _ = monitor.handle(.leftMouseDown, mouseDown(clicks: 3))
+        XCTAssertTrue(monitor.takeSelectionLikely())
+    }
+
+    func testShiftClickCountsAsASelection() {
+        let monitor = monitor()
+        _ = monitor.handle(.leftMouseDown, mouseDown(flags: [.maskShift]))
+        XCTAssertTrue(monitor.takeSelectionLikely())
+    }
+
+    func testAShortcutKeyStopsCountingAsASelection() {
+        let monitor = monitor()
+        _ = monitor.handle(.leftMouseDragged, drag())
+        type("x", into: monitor)
+        XCTAssertFalse(monitor.takeSelectionLikely(), "typing replaces the selection")
+    }
+
+    func testAPlainCaretKeyCollapsesTheSelection() {
+        let monitor = monitor()
+        _ = monitor.handle(.leftMouseDown, mouseDown(clicks: 2))
+        _ = monitor.handle(.keyDown, caretKey(kVK_RightArrow))
+        XCTAssertFalse(monitor.takeSelectionLikely())
+    }
+
+    func testShiftWithACaretKeyExtendsTheSelection() {
+        for key in [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Home, kVK_End] {
+            let monitor = monitor()
+            _ = monitor.handle(.leftMouseDown, mouseDown())
+            _ = monitor.handle(.keyDown, caretKey(key, shift: true))
+            XCTAssertTrue(monitor.takeSelectionLikely(), "Shift with key \(key) selects")
+        }
+    }
+
+    func testSelectAllCountsAsASelection() {
+        let monitor = monitor()
+        let event = keyDown(UInt16(kVK_ANSI_A), "a", flags: [.maskCommand])
+        _ = monitor.handle(.keyDown, event)
+        XCTAssertTrue(monitor.takeSelectionLikely())
+        XCTAssertEqual(monitor.typedWord, "")
+    }
+
+    func testAnotherCommandShortcutDoesNotCountAsASelection() {
+        let monitor = monitor()
+        let event = keyDown(UInt16(kVK_ANSI_V), "v", flags: [.maskCommand])
+        _ = monitor.handle(.keyDown, event)
+        XCTAssertFalse(monitor.takeSelectionLikely())
+    }
+
+    func testEscapeEndsTheSelection() {
+        let monitor = monitor()
+        _ = monitor.handle(.leftMouseDragged, drag())
+        _ = monitor.handle(.keyDown, caretKey(kVK_Escape))
+        XCTAssertFalse(monitor.takeSelectionLikely())
+    }
+
+    func testARightClickKeepsTheSelectionItDidNotTouch() {
+        let monitor = monitor()
+        _ = monitor.handle(.leftMouseDragged, drag())
+        let rightClick = CGEvent(mouseEventSource: nil, mouseType: .rightMouseDown, mouseCursorPosition: .zero, mouseButton: .right)!
+        _ = monitor.handle(.rightMouseDown, rightClick)
+        XCTAssertTrue(monitor.takeSelectionLikely())
+        XCTAssertEqual(monitor.typedWord, "", "a click still ends the remembered word")
+    }
 }

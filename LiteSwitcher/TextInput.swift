@@ -43,6 +43,12 @@ enum KeyInjector {
         return result
     }
 
+    /// Presses ⌘C so the frontmost app writes its selection to the pasteboard. The caller reads and restores the
+    /// pasteboard; see `ClipboardSelection`.
+    nonisolated static func copySelection() {
+        postKey(CGKeyCode(kVK_ANSI_C), flags: [.maskCommand])
+    }
+
     private nonisolated static func postText(_ text: String) {
         let units = Array(text.utf16)
         for keyDown in [true, false] {
@@ -64,35 +70,5 @@ enum KeyInjector {
         event.flags = flags
         event.setIntegerValueField(.eventSourceUserData, value: marker)
         event.post(tap: .cgSessionEventTap)
-    }
-}
-
-/// Reads the text selected in the focused control, using the Accessibility API.
-enum SelectionReader {
-    /// Seconds to wait for an app before giving up. Without a limit, a hung app would stall the main thread, and with it the event tap.
-    /// Keep this short: the call runs on the main thread, so every second here is a second of frozen keyboard input.
-    private static let messagingTimeout: Float = 0.3
-
-    /// Created once and reused: building it and setting its timeout on every press is measurable work, and the
-    /// timeout stays configured for the lifetime of the element.
-    private static let systemElement: AXUIElement = {
-        let element = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(element, messagingTimeout)
-        return element
-    }()
-
-    static func selectedText() -> String? {
-        var focusedValue: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(systemElement, kAXFocusedUIElementAttribute as CFString, &focusedValue) == .success,
-              let focused = focusedValue else { return nil }
-
-        let element = focused as! AXUIElement
-        AXUIElementSetMessagingTimeout(element, messagingTimeout)
-
-        var selectedValue: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(element, kAXSelectedTextAttribute as CFString, &selectedValue) == .success else {
-            return nil
-        }
-        return selectedValue as? String
     }
 }
