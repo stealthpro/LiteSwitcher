@@ -60,7 +60,25 @@ The DMG opens into a styled Finder window (big icons, the app on the left, Appli
 
 LiteSwitcher needs Accessibility access to watch keystrokes and insert converted text. On first launch, an alert offers to open System Settings. Enable LiteSwitcher under **Privacy & Security → Accessibility**. The app then restarts itself.
 
-Accessibility permission is tied to the app's code signature. After rebuilding, macOS may revoke it, so you may need to enable it again.
+Accessibility permission is tied to the app's code signature. A build signed ad-hoc has a different signature every time, so macOS treats each update as a new app and the grant has to be given again. Signing the app with a certificate keeps the signature, and the grant, stable; `tools/make-signing-identity.sh` creates a local certificate for exactly that (see below).
+
+## Keeping the permission across updates
+
+macOS binds an Accessibility grant to the app's code signature. Updates built with an ad-hoc signature, which is what a plain `xcodebuild` produces, therefore need the permission again after every update.
+
+Run this once:
+
+```sh
+./tools/make-signing-identity.sh
+```
+
+It creates a local, self-signed code-signing certificate in a keychain of its own (`~/Library/Keychains/LiteSwitcher-Signing.keychain-db`), leaves the login keychain alone, and stores the keychain password in `~/Library/Application Support/LiteSwitcher/signing-password`. From then on `make-dmg.sh` signs the app with it and prints the resulting requirement, which names the certificate instead of a build hash:
+
+```
+designated => identifier "com.av85.LiteSwitcher" and certificate leaf = H"..."
+```
+
+Grant Accessibility once to a build signed that way, and later updates keep the grant. The certificate is local: it does not make the app notarized, and it means nothing on another Mac.
 
 ## Usage
 
@@ -90,7 +108,8 @@ Settings has a **Convert selections in apps that don't report them** switch, on 
 | `LiteSwitcher/AppSettings.swift` | Saved preferences, shortcut recording, and launch-at-login |
 | `LiteSwitcher/SettingsView.swift` | Settings window, with the version and a Quit button |
 | `LiteSwitcherTests/` | Unit tests for the converter, the typing buffer, selection reading, updates, shortcuts and settings |
-| `make-dmg.sh` | Release build and DMG packaging |
+| `make-dmg.sh` | Release build, signing with the local identity, and DMG packaging |
+| `tools/make-signing-identity.sh` | Creates the local signing certificate used to keep Accessibility across updates |
 | `dmg/settings.py` | dmgbuild window layout for the installer |
 | `dmg/make-background.py` | Draws the installer background (needs Pillow) |
 

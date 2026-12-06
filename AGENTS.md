@@ -41,7 +41,7 @@ Commit messages describe the change and nothing else. Do not add `Co-Authored-By
 ## Constraints
 
 - **Unsandboxed** (`ENABLE_APP_SANDBOX = NO`). The sandbox blocks the global event tap and posted key events.
-- **Accessibility only.** The permission is checked at launch (`AppDelegate.startMonitoring`). The event tap does not need Input Monitoring. Permission is tied to the build's signature, so a rebuild can reset it. When the permission is missing at launch, the app waits for it and restarts itself once it is granted (`AppDelegate.relaunchWhenTrusted`).
+- **Accessibility only.** The permission is checked at launch (`AppDelegate.startMonitoring`). The event tap does not need Input Monitoring. Permission is tied to the build's signature, so a rebuild can reset it: an ad-hoc signature is a hash of the code and changes with every build, while a certificate-based one names the certificate and stays the same. `make-dmg.sh` signs with the identity from `tools/make-signing-identity.sh` when it exists, and falls back to ad-hoc. When the permission is missing at launch, the app waits for it and restarts itself once it is granted (`AppDelegate.relaunchWhenTrusted`).
 - **Threading.** Default actor isolation is `MainActor` (Swift 5.0). The event tap callback runs on the main run loop. `KeyInjector` posts events on its own queue, because `CGEvent.post` blocks until the window server accepts the event, and the window server waits on the main-thread tap. Posting from main can freeze all input. Keep any other code that touches the tap or TIS on the main thread.
 - **The hot path is the event tap.** Everything it calls runs on the main thread, so anything slow there freezes keyboard input system-wide. `AppDelegate.switchLayout()` therefore converts the typed word before it looks at the selection, and the selection read runs on a background queue (`SelectionReader.read`), never on the main thread. Do not move the Accessibility query back in front of the typed-word check, and do not make the selection read synchronous again.
 - **Deployment target macOS 14.0**, required by the two-parameter `onChange` in `SettingsView`.
@@ -52,7 +52,7 @@ Commit messages describe the change and nothing else. Do not add `Co-Authored-By
 
 The app converts text typed on one keyboard layout into what the same physical keys produce on the other (`ghbdtn` → `привет`). It never switches automatically. The user presses the hotkey, which defaults to ⌃⌘. A modifier-only shortcut fires when its first key is released, unless another key or modifier was used while holding it.
 
-Once a day (and on demand from the menu) the app asks GitHub for its latest release. A newer version is offered in an alert and installed in place: the disk image is downloaded and verified, and a shell helper swaps the bundle and reopens the app once this process exits. The new build has a different code signature, so macOS asks for Accessibility permission again after the update.
+Once a day (and on demand from the menu) the app asks GitHub for its latest release. A newer version is offered in an alert and installed in place: the disk image is downloaded and verified, and a shell helper swaps the bundle and reopens the app once this process exits. Whether macOS asks for Accessibility permission again depends on the signature: ad-hoc builds get a new one every time, a build signed with the local identity does not.
 
 A press acts on the selection if there is one, otherwise on typed text:
 

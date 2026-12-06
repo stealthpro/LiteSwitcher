@@ -10,9 +10,10 @@
 #   pip3 install dmgbuild
 # If dmgbuild is missing, the script falls back to a plain, unstyled image.
 #
-# The app is only as signed as the Release build: it is not notarized, so
-# on another Mac Gatekeeper will block it until the user allows it in
-# System Settings > Privacy & Security.
+# The app is signed with the local identity from tools/make-signing-identity.sh
+# when that exists, and ad-hoc otherwise. It is not notarized either way, so on
+# another Mac Gatekeeper will block it until the user allows it in System
+# Settings > Privacy & Security.
 set -eu
 
 cd "$(dirname "$0")"
@@ -38,6 +39,24 @@ BUILT_APP="$WORK_DIR/derived/Build/Products/Release/$APP_NAME.app"
 if [ ! -d "$BUILT_APP" ]; then
     echo "Build succeeded but $BUILT_APP was not found." >&2
     exit 1
+fi
+
+# A certificate keeps the signature, and with it the Accessibility grant, stable
+# across updates; an ad-hoc signature changes with every build.
+SIGN_IDENTITY="${SIGN_IDENTITY:-LiteSwitcher Local Signing}"
+SIGN_KEYCHAIN="${SIGN_KEYCHAIN:-$HOME/Library/Keychains/LiteSwitcher-Signing.keychain-db}"
+SIGN_PASSWORD_FILE="$HOME/Library/Application Support/LiteSwitcher/signing-password"
+
+if [ -f "$SIGN_KEYCHAIN" ] && [ -f "$SIGN_PASSWORD_FILE" ] \
+    && security unlock-keychain -p "$(cat "$SIGN_PASSWORD_FILE")" "$SIGN_KEYCHAIN" 2>/dev/null \
+    && security find-identity -p codesigning "$SIGN_KEYCHAIN" 2>/dev/null | grep -q "$SIGN_IDENTITY"; then
+    echo "Signing with $SIGN_IDENTITY..."
+    codesign --force --deep --keychain "$SIGN_KEYCHAIN" --sign "$SIGN_IDENTITY" "$BUILT_APP"
+    codesign --verify --deep --strict "$BUILT_APP"
+    codesign -d -r- "$BUILT_APP" 2>&1 | tail -n 1
+else
+    echo "No local signing identity: the app stays ad-hoc signed, so macOS will ask for" >&2
+    echo "Accessibility again after each update. Run tools/make-signing-identity.sh once." >&2
 fi
 
 VERSION=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$BUILT_APP/Contents/Info.plist")
