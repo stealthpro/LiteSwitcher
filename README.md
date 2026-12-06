@@ -27,7 +27,13 @@ LiteSwitcher is not sandboxed. The sandbox blocks the global keyboard event tap 
 
 ### Download a build
 
-Download the latest DMG from [Releases](https://github.com/stealthpro/LiteSwitcher/releases/latest), open it, and drag LiteSwitcher into Applications. The build is not notarized, so on another Mac you need to allow it in **System Settings → Privacy & Security** before it opens.
+1. Download `LiteSwitcher.dmg` from [Releases](https://github.com/stealthpro/LiteSwitcher/releases/latest), open it, and drag LiteSwitcher into **Applications**.
+2. Open LiteSwitcher from Applications. The build is not notarized, so the first launch is stopped by Gatekeeper with a message that Apple cannot check it for malicious software. Go to **System Settings → Privacy & Security**, click **Open Anyway** next to LiteSwitcher, confirm with your password or Touch ID, then click **Open** in the dialog that follows. This is once per Mac; updates don't ask again.
+3. LiteSwitcher has no Dock icon: it appears as a keyboard icon in the menu bar. Because it has no Accessibility permission yet, it shows its own alert; click **Open System Settings**.
+4. In **Privacy & Security → Accessibility**, turn LiteSwitcher on (if it is not in the list, add it with **+** and pick it from Applications) and confirm with your password or Touch ID. The app notices the grant and restarts itself.
+5. Optional: open Settings from the menu bar item to start LiteSwitcher at login or to record a different shortcut.
+
+Updates arrive through the app itself, so this is a one-time setup.
 
 ### Build from source
 

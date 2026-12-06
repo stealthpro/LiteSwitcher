@@ -138,7 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func showPermissionAlert() {
         let alert = NSAlert()
         alert.messageText = "LiteSwitcher needs permissions"
-        alert.informativeText = "Allow LiteSwitcher under Accessibility in System Settings → Privacy & Security. The app restarts by itself once it is allowed."
+        alert.informativeText = "Turn LiteSwitcher on under Accessibility in System Settings → Privacy & Security. If it is not in the list, add it with +. The app restarts by itself once it is allowed."
         alert.addButton(withTitle: "Open System Settings")
         alert.addButton(withTitle: "Later")
         if alert.runModal() == .alertFirstButtonReturn,
