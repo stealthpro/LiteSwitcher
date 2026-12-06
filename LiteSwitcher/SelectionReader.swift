@@ -147,20 +147,51 @@ enum ClipboardSelection {
         return copied
     }
 
-    /// Sends ⌘C to the frontmost app, reads the pasteboard, and puts the previous contents back.
+    /// What the clipboard held before the probe, so it can be put back afterwards.
+    nonisolated struct ClipboardSnapshot {
+        /// Fresh items built from the original data. An item taken from a pasteboard can't be written back:
+        /// `NSPasteboard.writeObjects` raises for it, which used to abort the app on the first press.
+        var items: [NSPasteboardItem]
+        /// Whether the clipboard held anything at all, which is not the same as holding something readable.
+        var hadItems: Bool
+    }
+
+    nonisolated static func snapshot(of pasteboard: NSPasteboard) -> ClipboardSnapshot {
+        let originals = pasteboard.pasteboardItems ?? []
+        let copies = originals.compactMap { item -> NSPasteboardItem? in
+            let copy = NSPasteboardItem()
+            for type in item.types {
+                if let data = item.data(forType: type) {
+                    copy.setData(data, forType: type)
+                }
+            }
+            return copy.types.isEmpty ? nil : copy
+        }
+        return ClipboardSnapshot(items: copies, hadItems: !originals.isEmpty)
+    }
+
+    /// Sends ⌘C to the frontmost app, reads the pasteboard, and puts the previous contents back. All of this happens
+    /// off the main thread: waiting there for an app to answer would freeze keyboard input, and the pasteboard can be
+    /// used from any thread.
     nonisolated static func read() -> String? {
         let pasteboard = NSPasteboard.general
-        let snapshot = pasteboard.pasteboardItems ?? []
+        let snapshot = snapshot(of: pasteboard)
         return read(Probe(
             copy: { KeyInjector.copySelection() },
             changeCount: { pasteboard.changeCount },
             string: { pasteboard.string(forType: .string) },
             save: { snapshot },
-            restore: { items in
-                pasteboard.clearContents()
-                if !items.isEmpty {
-                    pasteboard.writeObjects(items)
+            restore: { saved in
+                // Nothing in the clipboard before the copy: put the empty clipboard back.
+                guard saved.hadItems else {
+                    pasteboard.clearContents()
+                    return
                 }
+                // Something was there but none of it could be read. Leaving the copied selection is better than
+                // emptying the clipboard over it.
+                guard !saved.items.isEmpty else { return }
+                pasteboard.clearContents()
+                pasteboard.writeObjects(saved.items)
             },
             wait: { Thread.sleep(forTimeInterval: 0.01) },
             attempts: attempts

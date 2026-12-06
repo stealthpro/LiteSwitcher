@@ -106,6 +106,54 @@ final class SelectionReaderTests: XCTestCase {
         XCTAssertEqual(waited, 4, "the app is polled a fixed number of times, never forever")
     }
 
+    // MARK: - Putting the clipboard back
+
+    private func makePasteboard() -> NSPasteboard {
+        NSPasteboard(name: NSPasteboard.Name("LiteSwitcherTests.\(UUID().uuidString)"))
+    }
+
+    func testTheSnapshotCanBeWrittenBack() {
+        let pasteboard = makePasteboard()
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.setString("old", forType: .string))
+
+        let snapshot = ClipboardSelection.snapshot(of: pasteboard)
+        XCTAssertEqual(snapshot.items.count, 1)
+
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.setString("new", forType: .string))
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.writeObjects(snapshot.items), "a snapshot has to be writable, unlike the items it copies")
+        XCTAssertEqual(pasteboard.string(forType: .string), "old")
+    }
+
+    func testTheSnapshotKeepsEveryTypeOfAnItem() {
+        let pasteboard = makePasteboard()
+        let item = NSPasteboardItem()
+        item.setString("old text", forType: .string)
+        item.setData(Data("rtf".utf8), forType: .rtf)
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.writeObjects([item]))
+
+        let snapshot = ClipboardSelection.snapshot(of: pasteboard)
+        XCTAssertEqual(Set(snapshot.items.first?.types ?? []), [.string, .rtf])
+
+        pasteboard.clearContents()
+        XCTAssertTrue(pasteboard.writeObjects(snapshot.items))
+        XCTAssertEqual(pasteboard.string(forType: .string), "old text")
+        XCTAssertEqual(pasteboard.data(forType: .rtf), Data("rtf".utf8))
+    }
+
+    func testAnEmptyClipboardIsRememberedAsEmpty() {
+        let pasteboard = makePasteboard()
+        pasteboard.clearContents()
+
+        let snapshot = ClipboardSelection.snapshot(of: pasteboard)
+
+        XCTAssertTrue(snapshot.items.isEmpty)
+        XCTAssertFalse(snapshot.hadItems)
+    }
+
     func testALateAnswerIsStillRead() {
         let pasteboard = Pasteboard()
         var waited = 0
