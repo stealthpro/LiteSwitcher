@@ -124,11 +124,7 @@ final class KeyboardMonitor {
     }
 
     /// The word a press converts: the last word typed, plus any spaces after it.
-    var lastWord: String {
-        guard let end = typedWord.lastIndex(where: { !$0.isWhitespace }) else { return "" }
-        let start = typedWord[..<end].lastIndex(where: { $0.isWhitespace }).map { typedWord.index(after: $0) } ?? typedWord.startIndex
-        return String(typedWord[start...])
-    }
+    var lastWord: String { TypedText.word(in: typedWord) }
 
     /// Remembers converted text, so pressing the shortcut again right away converts it back.
     func rememberConversion(_ converted: String) {

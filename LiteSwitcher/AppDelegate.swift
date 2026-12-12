@@ -14,7 +14,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// The last converter that was built. Building one translates every key of both layouts, which is wasted
     /// work when the same pair is used again.
     private var cachedConverter: (source: String, target: String, converter: LayoutConverter)?
-    /// True while a press is waiting for the selection, so a second press can't convert stale text.
+    /// True while a press is reading the selection or the field's text, so a second press can't convert stale text.
     private var isConverting = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -65,10 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // exist when nothing was typed, because selecting needs a click or a key that clears the buffer. Asking
         // Accessibility only when there is no typed word keeps the common press off the slow path.
         if !word.isEmpty {
-            let converted = converter.convert(word)
-            // Keep the converted word, so pressing the shortcut again converts it back.
-            monitor.rememberConversion(converted)
-            KeyInjector.replace(deleting: word.count, with: converted) { target.select() }
+            convertTypedWord(word, using: converter, then: target)
             return
         }
 
@@ -87,6 +84,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             self.monitor.typedWord = ""
             // Replaces the selection, leaving the cursor at its end with nothing selected.
             KeyInjector.replace(deleting: 0, with: converter.convert(selection)) { target.select() }
+        }
+    }
+
+    /// Converts the word the user typed, replacing it on screen.
+    ///
+    /// The buffer of key presses is not always in step with the field, and a word converted with the wrong number of
+    /// characters leaves its first letter in the other layout. The field is therefore asked for the word in front of
+    /// its caret first, and its answer wins while it can be reconciled with the buffer. A press that waited for an app
+    /// that doesn't answer would feel broken, so the buffer is used when the answer doesn't come quickly.
+    private func convertTypedWord(_ word: String, using converter: LayoutConverter, then target: KeyboardLayout) {
+        let deadline = 0.04
+        isConverting = true
+        var finished = false
+        let convert: @MainActor (String) -> Void = { [weak self] word in
+            guard !finished, let self else { return }
+            finished = true
+            self.isConverting = false
+            let converted = converter.convert(word)
+            // Keep the converted word, so pressing the shortcut again converts it back.
+            self.monitor.rememberConversion(converted)
+            KeyInjector.replace(deleting: word.count, with: converted) { target.select() }
+        }
+        TypedTextReader.wordBeforeCaret { onScreen in
+            convert(TypedText.reconcile(buffer: word, onScreen: onScreen))
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + deadline) {
+            MainActor.assumeIsolated { convert(word) }
         }
     }
 

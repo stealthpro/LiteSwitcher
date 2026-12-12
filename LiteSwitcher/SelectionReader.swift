@@ -33,33 +33,39 @@ enum SelectionReader {
 
     /// The selected text, asked through Accessibility only.
     private nonisolated static func selection(fromApplication pid: pid_t?) -> String? {
-        guard let element = focusedElement(fromApplication: pid) else { return nil }
+        guard let element = focusedElement(fromApplication: pid, timeout: messagingTimeout) else { return nil }
         if let text = selectedText(of: element), !text.isEmpty {
             return text
         }
         return selectedTextFromRange(of: element)
     }
 
-    private nonisolated static func focusedElement(fromApplication pid: pid_t?) -> AXUIElement? {
+    /// The focused control of the frontmost app, or of the app with `pid`. Shared with `TypedTextReader`, which needs
+    /// the same element with a much shorter timeout.
+    nonisolated static func focusedElement(fromApplication pid: pid_t?, timeout: Float) -> AXUIElement? {
         let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, messagingTimeout)
-        if let element = copyElement(systemWide, kAXFocusedUIElementAttribute as CFString) {
+        AXUIElementSetMessagingTimeout(systemWide, timeout)
+        if let element = copyElement(systemWide, kAXFocusedUIElementAttribute as CFString, timeout: timeout) {
             return element
         }
         // An app that answers slowly, or not through the system-wide element, still answers for itself.
         guard let pid else { return nil }
         let application = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(application, messagingTimeout)
-        return copyElement(application, kAXFocusedUIElementAttribute as CFString)
+        AXUIElementSetMessagingTimeout(application, timeout)
+        return copyElement(application, kAXFocusedUIElementAttribute as CFString, timeout: timeout)
     }
 
-    private nonisolated static func copyElement(_ element: AXUIElement, _ attribute: CFString) -> AXUIElement? {
+    private nonisolated static func copyElement(
+        _ element: AXUIElement,
+        _ attribute: CFString,
+        timeout: Float
+    ) -> AXUIElement? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, attribute, &value) == .success,
               let value,
               CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         let focused = value as! AXUIElement
-        AXUIElementSetMessagingTimeout(focused, messagingTimeout)
+        AXUIElementSetMessagingTimeout(focused, timeout)
         return focused
     }
 

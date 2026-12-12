@@ -1,0 +1,112 @@
+import AppKit
+import ApplicationServices
+
+/// The text a press converts when nothing is selected, and the check that keeps it in step with the field.
+///
+/// `KeyboardMonitor` remembers the characters of every key press, and a press converts the last word of that buffer.
+/// The buffer can drift from what the field holds: an app that was busy drops a key it never inserted, or the tap
+/// misses one that the app did insert. The word is then converted with one character too many or too few, which is
+/// how the first letter of a word ends up left in the other layout, or a converted letter appears in front of it.
+/// When the field reports where its caret is and what is in front of it, the field wins over the buffer.
+enum TypedText {
+    /// The last word of `text`, plus the spaces after it: the part of a buffer a press converts.
+    nonisolated static func word(in text: String) -> String {
+        guard let end = text.lastIndex(where: { !$0.isWhitespace }) else { return "" }
+        let start = text[..<end].lastIndex(where: { $0.isWhitespace }).map { text.index(after: $0) } ?? text.startIndex
+        return String(text[start...])
+    }
+
+    /// The word a press converts: the one on screen when it and the buffer differ only in characters in front of the
+    /// word, otherwise the buffer's. A difference anywhere else means the field is showing other text — it is not the
+    /// field the user typed in — and the buffer stays in charge.
+    nonisolated static func reconcile(buffer: String, onScreen: String?) -> String {
+        guard let onScreen, !onScreen.isEmpty, !buffer.isEmpty else { return buffer }
+        let typed = trimmedEnd(buffer)
+        let shown = trimmedEnd(onScreen)
+        guard shown != typed, shown.hasSuffix(typed) || typed.hasSuffix(shown) else { return buffer }
+        return onScreen
+    }
+
+    /// Drops the spaces after the word. Both sides carry the same ones in the case above, and comparing without them
+    /// keeps a trailing space that only one of the two has counted from looking like a difference in the letters.
+    private nonisolated static func trimmedEnd(_ word: String) -> String {
+        guard let end = word.lastIndex(where: { !$0.isWhitespace }) else { return "" }
+        return String(word[...end])
+    }
+}
+
+/// Asks Accessibility for the word in front of the caret.
+///
+/// The read happens off the main thread and with a short timeout: it is an extra step in front of a conversion, so an
+/// app that doesn't answer must not hold the press up for long. Apps that don't report a caret or their text (Zed's
+/// editor, Chromium's rich editors) answer with nothing and the buffer is used as before.
+enum TypedTextReader {
+    /// How much text in front of the caret is read. A word is far shorter; the read stays small on purpose.
+    nonisolated static let window = 64
+    /// Seconds to wait for the app, well under the second the selection read allows: this read delays the very
+    /// conversion it is there to correct.
+    nonisolated static let messagingTimeout: Float = 0.05
+
+    /// Reads the word in front of the caret, calling back on the main thread with nil when the app doesn't report it.
+    static func wordBeforeCaret(completion: @escaping @MainActor (String?) -> Void) {
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        DispatchQueue.global(qos: .userInitiated).async {
+            let word = read(fromApplication: pid)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { completion(word) }
+            }
+        }
+    }
+
+    private nonisolated static func read(fromApplication pid: pid_t?) -> String? {
+        guard let element = SelectionReader.focusedElement(fromApplication: pid, timeout: messagingTimeout),
+              let caret = caretLocation(of: element),
+              let text = text(before: caret, of: element) else { return nil }
+        let word = TypedText.word(in: text)
+        return word.isEmpty ? nil : word
+    }
+
+    /// Where the caret is, in UTF-16 units of the element's text. A range with a length is a selection, which a press
+    /// converts through `SelectionReader` instead.
+    private nonisolated static func caretLocation(of element: AXUIElement) -> Int? {
+        guard let value = value(of: element, kAXSelectedTextRangeAttribute) else { return nil }
+        var range = CFRange()
+        guard AXValueGetValue(value, .cfRange, &range), range.length == 0, range.location >= 0 else { return nil }
+        return range.location
+    }
+
+    /// The text up to `window` characters in front of the caret.
+    private nonisolated static func text(before caret: Int, of element: AXUIElement) -> String? {
+        let range = CFRange(location: max(0, caret - window), length: min(caret, window))
+        guard range.length > 0 else { return nil }
+        if let text = text(of: element, in: range), !text.isEmpty {
+            return text
+        }
+        // An app that doesn't answer for a range still reports its whole text, which is cut here.
+        var whole: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &whole) == .success,
+              let text = whole as? String else { return nil }
+        return SelectionReader.substring(of: text, in: range)
+    }
+
+    private nonisolated static func text(of element: AXUIElement, in range: CFRange) -> String? {
+        var range = range
+        guard let value = AXValueCreate(.cfRange, &range) else { return nil }
+        var text: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(
+            element,
+            kAXStringForRangeParameterizedAttribute as CFString,
+            value,
+            &text
+        ) == .success else { return nil }
+        return text as? String
+    }
+
+    private nonisolated static func value(of element: AXUIElement, _ attribute: String) -> AXValue? {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success,
+              let value,
+              CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
+        return (value as! AXValue)
+    }
+}
