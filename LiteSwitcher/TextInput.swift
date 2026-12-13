@@ -10,18 +10,30 @@ enum KeyInjector {
     /// are posted on this queue instead.
     private nonisolated static let queue = DispatchQueue(label: "LiteSwitcher.KeyInjector")
 
-    /// Deletes `count` characters before the cursor, then types `text`, replacing the current selection if there is one.
-    /// `done` runs on the main thread after the events have been posted.
-    static func replace(deleting count: Int, with text: String, then done: @escaping @MainActor () -> Void) {
+    /// Deletes `count` characters before the cursor, replacing the current selection if there is one. `done` runs on
+    /// the main thread after the events have been posted.
+    static func delete(count: Int, then done: @escaping @MainActor () -> Void) {
         queue.async {
             for _ in 0..<count {
                 postKey(CGKeyCode(kVK_Delete))
             }
+            DispatchQueue.main.async { MainActor.assumeIsolated { done() } }
+        }
+    }
+
+    /// Types `text` at the cursor, replacing the current selection if there is one.
+    static func type(_ text: String, then done: @escaping @MainActor () -> Void) {
+        queue.async {
             for chunk in chunks(of: text) {
                 postText(chunk)
             }
             DispatchQueue.main.async { MainActor.assumeIsolated { done() } }
         }
+    }
+
+    /// Deletes `count` characters before the cursor, then types `text`.
+    static func replace(deleting count: Int, with text: String, then done: @escaping @MainActor () -> Void) {
+        delete(count: count) { type(text, then: done) }
     }
 
     /// Splits text into pieces one keyboard event can carry: an event holds at most a short run of UTF-16 units.

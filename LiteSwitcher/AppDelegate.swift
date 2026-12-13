@@ -97,20 +97,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let deadline = 0.04
         isConverting = true
         var finished = false
-        let convert: @MainActor (String) -> Void = { [weak self] word in
+        let convert: @MainActor (String, TypedTextReader.FieldWord?) -> Void = { [weak self] source, field in
             guard !finished, let self else { return }
             finished = true
-            self.isConverting = false
-            let converted = converter.convert(word)
+            let chosen = TypedText.reconcile(buffer: word, onScreen: field?.word)
+            let converted = converter.convert(chosen)
             // Keep the converted word, so pressing the shortcut again converts it back.
             self.monitor.rememberConversion(converted)
-            KeyInjector.replace(deleting: word.count, with: converted) { target.select() }
+            self.replace(chosen, with: converted, field: field, then: target)
         }
-        TypedTextReader.wordBeforeCaret { onScreen in
-            convert(TypedText.reconcile(buffer: word, onScreen: onScreen))
+        TypedTextReader.wordBeforeCaret { field in
+            convert("field", field)
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + deadline) {
-            MainActor.assumeIsolated { convert(word) }
+            MainActor.assumeIsolated { convert("deadline", nil) }
+        }
+    }
+
+    /// Deletes the word and types the converted one, making sure the word is really gone first: a posted Delete is
+    /// occasionally dropped, and one character left behind is exactly the first letter of the word staying in the
+    /// other layout while the next press stacks another converted letter in front of it.
+    private func replace(
+        _ word: String,
+        with converted: String,
+        field: TypedTextReader.FieldWord?,
+        then target: KeyboardLayout
+    ) {
+        let finish: @MainActor () -> Void = { [weak self] in
+            self?.isConverting = false
+            target.select()
+        }
+        // Without a caret there is nothing to check against, so the word is deleted and replaced in one go.
+        guard let field, field.caret >= word.count else {
+            KeyInjector.replace(deleting: word.count, with: converted, then: finish)
+            return
+        }
+        let expected = field.caret - word.count
+        KeyInjector.delete(count: word.count) { [weak self] in
+            guard let self else { return }
+            self.deleteLeftovers(after: expected, of: word.count) {
+                KeyInjector.type(converted, then: finish)
+            }
+        }
+    }
+
+    /// Deletes what a dropped key press left in front of the caret.
+    ///
+    /// A look at the caret can come before the app has handled the deletes, so only a caret that has stopped moving
+    /// says a press was really dropped: deleting anything sooner would remove a character that was about to go.
+    private func deleteLeftovers(
+        after expected: Int,
+        of count: Int,
+        looks: Int = 0,
+        repairs: Int = 0,
+        lastCaret: Int? = nil,
+        then done: @escaping @MainActor () -> Void
+    ) {
+        guard looks < 6 else { done(); return }
+        TypedTextReader.wordBeforeCaret { [weak self] field in
+            guard let self, let field else { done(); return }
+            let left = TypedText.leftovers(caret: field.caret, expected: expected, of: count)
+            guard left > 0 else { done(); return }
+            guard field.caret == lastCaret else {
+                // Still moving: the app is working through the deletes. Look again shortly.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.012) {
+                    MainActor.assumeIsolated {
+                        self.deleteLeftovers(after: expected, of: count, looks: looks + 1, repairs: repairs, lastCaret: field.caret, then: done)
+                    }
+                }
+                return
+            }
+            guard repairs < 2 else { done(); return }
+            KeyInjector.delete(count: left) {
+                self.deleteLeftovers(after: expected, of: count, looks: looks + 1, repairs: repairs + 1, then: done)
+            }
         }
     }
 

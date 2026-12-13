@@ -27,6 +27,12 @@ enum TypedText {
         return onScreen
     }
 
+    /// How many characters a deletion left in front of the caret, given where the caret was expected to end up. A
+    /// posted key press is occasionally dropped, and the characters it was meant to remove stay where they were.
+    nonisolated static func leftovers(caret: Int, expected: Int, of count: Int) -> Int {
+        min(max(0, caret - expected), count)
+    }
+
     /// Drops the spaces after the word. Both sides carry the same ones in the case above, and comparing without them
     /// keeps a trailing space that only one of the two has counted from looking like a difference in the letters.
     private nonisolated static func trimmedEnd(_ word: String) -> String {
@@ -47,8 +53,14 @@ enum TypedTextReader {
     /// conversion it is there to correct.
     nonisolated static let messagingTimeout: Float = 0.05
 
+    /// The word in front of the caret, and where the caret is, in UTF-16 units of the element's text.
+    nonisolated struct FieldWord: Equatable {
+        let word: String
+        let caret: Int
+    }
+
     /// Reads the word in front of the caret, calling back on the main thread with nil when the app doesn't report it.
-    static func wordBeforeCaret(completion: @escaping @MainActor (String?) -> Void) {
+    static func wordBeforeCaret(completion: @escaping @MainActor (FieldWord?) -> Void) {
         let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
         DispatchQueue.global(qos: .userInitiated).async {
             let word = read(fromApplication: pid)
@@ -58,12 +70,11 @@ enum TypedTextReader {
         }
     }
 
-    private nonisolated static func read(fromApplication pid: pid_t?) -> String? {
+    private nonisolated static func read(fromApplication pid: pid_t?) -> FieldWord? {
         guard let element = SelectionReader.focusedElement(fromApplication: pid, timeout: messagingTimeout),
               let caret = caretLocation(of: element),
               let text = text(before: caret, of: element) else { return nil }
-        let word = TypedText.word(in: text)
-        return word.isEmpty ? nil : word
+        return FieldWord(word: TypedText.word(in: text), caret: caret)
     }
 
     /// Where the caret is, in UTF-16 units of the element's text. A range with a length is a selection, which a press

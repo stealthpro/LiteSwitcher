@@ -67,4 +67,30 @@ final class TypedTextTests: XCTestCase {
         XCTAssertEqual(TypedText.reconcile(buffer: "", onScreen: "вшыл"), "")
         XCTAssertEqual(TypedText.reconcile(buffer: "", onScreen: nil), "")
     }
+
+    // MARK: - Characters a dropped key press left behind
+
+    func testACaretThatMovedAllTheWayBackHasNoLeftovers() {
+        // "вшыл" ended at 4: four deletes put the caret at 0.
+        XCTAssertEqual(TypedText.leftovers(caret: 0, expected: 0, of: 4), 0)
+    }
+
+    func testACaretThatStoppedShortCountsTheCharactersStillThere() {
+        XCTAssertEqual(TypedText.leftovers(caret: 1, expected: 0, of: 4), 1)
+        XCTAssertEqual(TypedText.leftovers(caret: 3, expected: 1, of: 4), 2)
+    }
+
+    func testACaretThatDidNotMoveAtAllCountsTheWholeWord() {
+        XCTAssertEqual(TypedText.leftovers(caret: 4, expected: 0, of: 4), 4)
+    }
+
+    func testALookBeforeTheDeletesWereHandledIsNotMistakenForLeftovers() {
+        // The caret is still where it was when the word was read, but further back than expected means nothing is
+        // left: no deletion may follow from it.
+        XCTAssertEqual(TypedText.leftovers(caret: 2, expected: 3, of: 4), 0)
+    }
+
+    func testLeftoversAreNeverMoreThanTheWord() {
+        XCTAssertEqual(TypedText.leftovers(caret: 9, expected: 0, of: 4), 4)
+    }
 }
