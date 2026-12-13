@@ -46,7 +46,6 @@ final class UpdateTests: XCTestCase {
 
     private func release(
         tag: String = "v1.3.0",
-        body: String? = "Release notes",
         draft: Bool = false,
         prerelease: Bool = false,
         assets: [GitHubRelease.Asset] = [
@@ -58,7 +57,6 @@ final class UpdateTests: XCTestCase {
     ) -> GitHubRelease {
         GitHubRelease(
             tagName: tag,
-            body: body,
             htmlURL: URL(string: "https://github.com/stealthpro/LiteSwitcher/releases/tag/\(tag)")!,
             draft: draft,
             prerelease: prerelease,
@@ -75,7 +73,6 @@ final class UpdateTests: XCTestCase {
         let update = offer(UpdateChecker.outcome(for: release(), currentVersion: AppVersion("1.2.2")!))
         XCTAssertEqual(update?.version, AppVersion("1.3.0"))
         XCTAssertEqual(update?.tag, "v1.3.0")
-        XCTAssertEqual(update?.notes, "Release notes")
         XCTAssertEqual(update?.downloadURL.absoluteString, "https://example.com/LiteSwitcher.dmg")
         XCTAssertEqual(update?.pageURL.absoluteString, "https://github.com/stealthpro/LiteSwitcher/releases/tag/v1.3.0")
     }
@@ -114,7 +111,6 @@ final class UpdateTests: XCTestCase {
         let json = """
         {
           "tag_name": "v1.3.0",
-          "body": "Fixes and updates",
           "html_url": "https://github.com/stealthpro/LiteSwitcher/releases/tag/v1.3.0",
           "draft": false,
           "prerelease": false,
@@ -125,19 +121,19 @@ final class UpdateTests: XCTestCase {
         """
         let decoded = try JSONDecoder().decode(GitHubRelease.self, from: Data(json.utf8))
         XCTAssertEqual(decoded.tagName, "v1.3.0")
-        XCTAssertEqual(decoded.body, "Fixes and updates")
         XCTAssertEqual(decoded.assets.first?.name, "LiteSwitcher.dmg")
 
         let update = offer(UpdateChecker.outcome(for: decoded, currentVersion: AppVersion("1.2.2")!))
         XCTAssertEqual(update?.version, AppVersion("1.3.0"))
     }
 
-    func testAReleaseWithoutNotesStillDecodes() throws {
+    /// GitHub sends far more than the fields the app uses, and a release without a disk image still has to decode.
+    func testAReleaseWithoutAssetsStillDecodes() throws {
         let json = """
         {"tag_name": "v1.3.0", "html_url": "https://example.com", "draft": false, "prerelease": false, "assets": []}
         """
         let decoded = try JSONDecoder().decode(GitHubRelease.self, from: Data(json.utf8))
-        XCTAssertNil(decoded.body)
+        XCTAssertEqual(decoded.htmlURL.absoluteString, "https://example.com")
         XCTAssertTrue(decoded.assets.isEmpty)
     }
 

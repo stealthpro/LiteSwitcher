@@ -75,7 +75,7 @@ final class UpdateController: ObservableObject {
         NSApp.activate()
         let alert = NSAlert()
         alert.messageText = "LiteSwitcher \(update.version) is available"
-        alert.informativeText = notes(from: update)
+        alert.informativeText = "It installs in place and keeps your settings."
         alert.addButton(withTitle: "Download and Install")
         alert.addButton(withTitle: "Later")
         alert.addButton(withTitle: "Release Notes")
@@ -105,14 +105,6 @@ final class UpdateController: ObservableObject {
                 self.showAlert(error.localizedDescription)
             }
         }
-    }
-
-    /// The release notes, kept short enough to read in an alert.
-    private func notes(from update: AvailableUpdate) -> String {
-        let text = update.notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty else { return "A new version is ready to install." }
-        let limit = 1200
-        return text.count > limit ? String(text.prefix(limit)) + "…" : text
     }
 
     private func showAlert(_ message: String) {

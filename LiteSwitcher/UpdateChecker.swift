@@ -13,7 +13,6 @@ struct GitHubRelease: Decodable, Equatable {
     }
 
     let tagName: String
-    let body: String?
     let htmlURL: URL
     let draft: Bool
     let prerelease: Bool
@@ -21,7 +20,6 @@ struct GitHubRelease: Decodable, Equatable {
 
     enum CodingKeys: String, CodingKey {
         case tagName = "tag_name"
-        case body
         case htmlURL = "html_url"
         case draft
         case prerelease
@@ -29,9 +27,8 @@ struct GitHubRelease: Decodable, Equatable {
     }
 
     /// Spelled out, so tests can build a release without JSON.
-    init(tagName: String, body: String?, htmlURL: URL, draft: Bool, prerelease: Bool, assets: [Asset]) {
+    init(tagName: String, htmlURL: URL, draft: Bool, prerelease: Bool, assets: [Asset]) {
         self.tagName = tagName
-        self.body = body
         self.htmlURL = htmlURL
         self.draft = draft
         self.prerelease = prerelease
@@ -43,7 +40,6 @@ struct GitHubRelease: Decodable, Equatable {
 struct AvailableUpdate: Equatable {
     let version: AppVersion
     let tag: String
-    let notes: String
     let pageURL: URL
     let downloadURL: URL
 }
@@ -78,7 +74,6 @@ enum UpdateChecker {
         return .available(AvailableUpdate(
             version: version,
             tag: release.tagName,
-            notes: release.body ?? "",
             pageURL: release.htmlURL,
             downloadURL: asset.browserDownloadURL
         ))
