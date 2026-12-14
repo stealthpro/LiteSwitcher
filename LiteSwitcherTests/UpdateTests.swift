@@ -137,6 +137,40 @@ final class UpdateTests: XCTestCase {
         XCTAssertTrue(decoded.assets.isEmpty)
     }
 
+    // MARK: - Falling back to the release page
+
+    /// The release page answers with the tag of the latest release. The disk image is uploaded under the same name on
+    /// every release, so the tag is all the check needs to offer an update.
+    func testTheTagTheReleasePageLandsOnIsEnoughToOfferAnUpdate() throws {
+        let release = try XCTUnwrap(UpdateChecker.release(tag: "v9.9.9"))
+        XCTAssertEqual(release.tagName, "v9.9.9")
+        XCTAssertEqual(release.htmlURL.absoluteString, "https://github.com/stealthpro/LiteSwitcher/releases/tag/v9.9.9")
+        XCTAssertEqual(release.assets.map(\.name), [UpdateChecker.assetName])
+        XCTAssertEqual(
+            release.assets.first?.browserDownloadURL.absoluteString,
+            "https://github.com/stealthpro/LiteSwitcher/releases/download/v9.9.9/LiteSwitcher.dmg"
+        )
+
+        let current = try XCTUnwrap(AppVersion("1.0"))
+        guard case .available(let update) = UpdateChecker.outcome(for: release, currentVersion: current) else {
+            return XCTFail("A newer release should be offered")
+        }
+        XCTAssertEqual(update.version, AppVersion("9.9.9"))
+    }
+
+    func testAPageThatIsNotATagHasNoRelease() {
+        XCTAssertNil(UpdateChecker.release(tag: "releases"))
+        XCTAssertNil(UpdateChecker.release(tag: ""))
+    }
+
+    func testTheRefusalOfAQuotaSaysWhenToTryAgain() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let withReset = UpdateChecker.limitingMessage(until: now.addingTimeInterval(600), now: now)
+        XCTAssertTrue(withReset.contains("Try again after"), withReset)
+        let withoutReset = UpdateChecker.limitingMessage(until: nil, now: now)
+        XCTAssertTrue(withoutReset.hasSuffix("Try again later."), withoutReset)
+    }
+
     // MARK: - Installing
 
     func testPathsAreQuotedForTheShell() {

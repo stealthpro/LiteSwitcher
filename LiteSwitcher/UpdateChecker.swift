@@ -79,7 +79,56 @@ enum UpdateChecker {
         ))
     }
 
+    /// The release a tag stands for, as the release page describes it.
+    ///
+    /// `make-dmg.sh` uploads the disk image under the same name on every release, so the download address follows from
+    /// the tag. This is what the check falls back on when the API refuses it: the release page answers without the
+    /// quota the API has, and the tag it lands on is all that is needed.
+    static func release(tag: String) -> GitHubRelease? {
+        guard AppVersion(tag) != nil,
+              let page = URL(string: "https://github.com/\(repository)/releases/tag/\(tag)"),
+              let download = URL(string: "https://github.com/\(repository)/releases/download/\(tag)/\(assetName)") else {
+            return nil
+        }
+        return GitHubRelease(
+            tagName: tag,
+            htmlURL: page,
+            draft: false,
+            prerelease: false,
+            assets: [GitHubRelease.Asset(name: assetName, browserDownloadURL: download)]
+        )
+    }
+
+    /// What to say when GitHub refuses a check for asking too often. The quota is per network address, so a shared
+    /// one reaches it through no fault of the user, and the reset time is more use than the status code.
+    static func limitingMessage(until reset: Date?, now: Date = Date()) -> String {
+        let message = "GitHub allows 60 update checks an hour from one network address, and this one has used them."
+        guard let reset, reset > now else { return message + " Try again later." }
+        let formatter = DateFormatter()
+        formatter.timeStyle = .short
+        formatter.dateStyle = .none
+        return message + " Try again after \(formatter.string(from: reset))."
+    }
+
     static func check(currentVersion: AppVersion, completion: @escaping (UpdateCheckResult) -> Void) {
+        checkUsingAPI(currentVersion: currentVersion) { result in
+            guard case .failed(let message) = result else {
+                completion(result)
+                return
+            }
+            // The API is the path that knows about drafts and pre-releases, but it is also the one with the quota.
+            // Its refusal, and anything else it fails with, is retried through the release page.
+            checkUsingReleasePage(currentVersion: currentVersion) { fallback in
+                if case .failed = fallback {
+                    completion(.failed(message))
+                } else {
+                    completion(fallback)
+                }
+            }
+        }
+    }
+
+    private static func checkUsingAPI(currentVersion: AppVersion, completion: @escaping (UpdateCheckResult) -> Void) {
         guard let url = URL(string: "https://api.github.com/repos/\(repository)/releases/latest") else {
             completion(.failed("The GitHub address is not valid."))
             return
@@ -91,15 +140,47 @@ enum UpdateChecker {
         request.timeoutInterval = 15
 
         URLSession.shared.dataTask(with: request) { data, response, error in
+            let http = response as? HTTPURLResponse
             let result: UpdateCheckResult
             if let error {
                 result = .failed(error.localizedDescription)
-            } else if let status = (response as? HTTPURLResponse)?.statusCode, status != 200 {
-                result = .failed("GitHub answered with status \(status).")
+            } else if let status = http?.statusCode, status != 200 {
+                if status == 403 || status == 429 {
+                    let reset = http?.value(forHTTPHeaderField: "x-ratelimit-reset")
+                        .flatMap(TimeInterval.init)
+                        .map { Date(timeIntervalSince1970: $0) }
+                    result = .failed(limitingMessage(until: reset))
+                } else {
+                    result = .failed("GitHub answered with status \(status).")
+                }
             } else if let data, let release = try? JSONDecoder().decode(GitHubRelease.self, from: data) {
                 result = outcome(for: release, currentVersion: currentVersion)
             } else {
                 result = .failed("The release information could not be read.")
+            }
+            DispatchQueue.main.async { completion(result) }
+        }.resume()
+    }
+
+    /// Asks the release page for the latest release, which answers with a redirect to its tag.
+    private static func checkUsingReleasePage(currentVersion: AppVersion, completion: @escaping (UpdateCheckResult) -> Void) {
+        guard let url = URL(string: "https://github.com/\(repository)/releases/latest") else {
+            completion(.failed("The GitHub address is not valid."))
+            return
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "HEAD"
+        request.setValue("LiteSwitcher", forHTTPHeaderField: "User-Agent")
+        request.timeoutInterval = 15
+
+        URLSession.shared.dataTask(with: request) { _, response, error in
+            let result: UpdateCheckResult
+            if let error {
+                result = .failed(error.localizedDescription)
+            } else if let tag = response?.url?.lastPathComponent, let release = release(tag: tag) {
+                result = outcome(for: release, currentVersion: currentVersion)
+            } else {
+                result = .failed("The latest release could not be found.")
             }
             DispatchQueue.main.async { completion(result) }
         }.resume()
