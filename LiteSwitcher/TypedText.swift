@@ -33,6 +33,21 @@ enum TypedText {
         min(max(0, caret - expected), count)
     }
 
+    /// How many characters of `word` a dropped key press can have left in front of the caret.
+    ///
+    /// The caret on its own is not enough: an app that reports it late, before it has handled the deletes, shows the
+    /// caret where the word still ends, and an app that reports the caret *and* the text late shows the word still
+    /// there. Deleting that many then eats the text in front of the word — the word before it, and the space
+    /// between them — which is what a press that leaves the first word of a phrase half erased looks like. The
+    /// characters in front of the caret give that away: what a delete leaves behind is always made of the word's own
+    /// characters, so a tail that holds anything else is not a leftover of this word, however far back the caret is.
+    nonisolated static func leftoverCount(of word: String, in text: String, caret: Int, expected: Int) -> Int {
+        let left = leftovers(caret: caret, expected: expected, of: word.count)
+        guard left > 0, text.count >= left else { return 0 }
+        guard text.suffix(left).allSatisfy({ word.contains($0) }) else { return 0 }
+        return left
+    }
+
     /// Drops the spaces after the word. Both sides carry the same ones in the case above, and comparing without them
     /// keeps a trailing space that only one of the two has counted from looking like a difference in the letters.
     private nonisolated static func trimmedEnd(_ word: String) -> String {
@@ -53,10 +68,12 @@ enum TypedTextReader {
     /// conversion it is there to correct.
     nonisolated static let messagingTimeout: Float = 0.05
 
-    /// The word in front of the caret, and where the caret is, in UTF-16 units of the element's text.
+    /// The word in front of the caret, where the caret is (in UTF-16 units of the element's text), and the text the
+    /// word was taken from. The text is what tells a caret that is being read late from one that stopped short.
     nonisolated struct FieldWord: Equatable {
         let word: String
         let caret: Int
+        let before: String
     }
 
     /// Reads the word in front of the caret, calling back on the main thread with nil when the app doesn't report it.
@@ -74,7 +91,7 @@ enum TypedTextReader {
         guard let element = SelectionReader.focusedElement(fromApplication: pid, timeout: messagingTimeout),
               let caret = caretLocation(of: element),
               let text = text(before: caret, of: element) else { return nil }
-        return FieldWord(word: TypedText.word(in: text), caret: caret)
+        return FieldWord(word: TypedText.word(in: text), caret: caret, before: text)
     }
 
     /// Where the caret is, in UTF-16 units of the element's text. A range with a length is a selection, which a press

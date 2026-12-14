@@ -10,11 +10,33 @@ struct KeyboardLayout {
         layout(from: TISCopyCurrentKeyboardInputSource().takeRetainedValue())
     }
 
+    /// The layouts after `current` in the user's list of enabled layouts, wrapping around: the order a press cycles
+    /// through them in.
+    static func following(_ current: KeyboardLayout) -> [KeyboardLayout] {
+        let layouts = available()
+        guard layouts.count > 1, let index = layouts.firstIndex(where: { $0.id == current.id }) else { return [] }
+        return (1..<layouts.count).map { layouts[(index + $0) % layouts.count] }
+    }
+
     /// The layout after `current` in the user's list of enabled layouts, wrapping around.
     static func next(after current: KeyboardLayout) -> KeyboardLayout? {
-        let layouts = available()
-        guard layouts.count > 1, let index = layouts.firstIndex(where: { $0.id == current.id }) else { return nil }
-        return layouts[(index + 1) % layouts.count]
+        following(current).first
+    }
+
+    /// The layout a press converts into: the first candidate that changes `word`.
+    ///
+    /// A list can hold more than one layout that types the same letters — two Latin ones, say. A press that stops at
+    /// the next of those leaves the word exactly as it was, so it looks like it did nothing, and the user has to press
+    /// again to reach the layout they wanted. A candidate that changes nothing is skipped. The first one is used when
+    /// none of them changes the word, so the shortcut still cycles through the list.
+    static func target(
+        among candidates: [KeyboardLayout],
+        converting word: String,
+        using converter: (KeyboardLayout) -> LayoutConverter
+    ) -> KeyboardLayout? {
+        guard let first = candidates.first else { return nil }
+        guard !word.isEmpty else { return first }
+        return candidates.first { converter($0).convert(word) != word } ?? first
     }
 
     func select() {

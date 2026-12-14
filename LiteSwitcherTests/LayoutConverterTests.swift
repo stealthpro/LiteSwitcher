@@ -88,6 +88,37 @@ final class LayoutConverterTests: XCTestCase {
         XCTAssertEqual(converter.convert("2024"), "2024")
     }
 
+    /// The order a press cycles through, and the one it converts into when the first of them types the same letters.
+    func testFollowingListsTheOtherLayoutsOnceInCyclingOrder() throws {
+        guard let current = KeyboardLayout.current() else {
+            throw XCTSkip("No keyboard layout to read")
+        }
+        let following = KeyboardLayout.following(current)
+        XCTAssertEqual(following.first?.id, KeyboardLayout.next(after: current)?.id)
+        XCTAssertEqual(Set(following.map(\.id)).count, following.count)
+        XCTAssertFalse(following.contains { $0.id == current.id })
+    }
+
+    /// A layout that types the same letters as the current one converts a word into itself, and a press that stops
+    /// there looks like it did nothing. The press takes the first layout that does change the word, and the next one
+    /// when none does, so the shortcut still cycles through the list.
+    func testALayoutThatChangesNothingIsSkipped() throws {
+        guard let current = KeyboardLayout.current() else {
+            throw XCTSkip("No keyboard layout to read")
+        }
+        let candidates = KeyboardLayout.following(current)
+        guard let first = candidates.first else {
+            throw XCTSkip("Needs a second selectable keyboard layout")
+        }
+        func converter(_ layout: KeyboardLayout) -> LayoutConverter {
+            LayoutConverter(from: current, to: layout)
+        }
+
+        let target = KeyboardLayout.target(among: candidates, converting: "asd", using: converter)
+        let changing = candidates.first { converter($0).convert("asd") != "asd" }
+        XCTAssertEqual(target?.id, (changing ?? first).id)
+    }
+
     func testSystemLayoutsAreEnumeratedConsistently() throws {
         guard let current = KeyboardLayout.current() else {
             throw XCTSkip("No keyboard layout to read")

@@ -53,13 +53,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func switchLayout() {
         // A press that is still reading the selection would fight with the next one over the same text.
         guard !isConverting else { return }
-        guard let source = KeyboardLayout.current(),
-              let target = KeyboardLayout.next(after: source) else {
+        let word = monitor.lastWord
+        guard let source = KeyboardLayout.current() else {
+            NSSound.beep()
+            return
+        }
+        let candidates = KeyboardLayout.following(source)
+        let convertTo: (KeyboardLayout) -> LayoutConverter = { [self] layout in
+            converter(from: source, to: layout)
+        }
+        guard let target = KeyboardLayout.target(among: candidates, converting: word, using: convertTo) else {
             NSSound.beep()
             return
         }
         let converter = converter(from: source, to: target)
-        let word = monitor.lastWord
+        DebugLog.write { "switch \(source.id) -> \(target.id) buffer=\(monitor.typedWord.debugDescription)" }
 
         // Typed text is checked first even though a selection takes precedence in principle: a selection can only
         // exist when nothing was typed, because selecting needs a click or a key that clears the buffer. Asking
@@ -97,11 +105,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let deadline = 0.04
         isConverting = true
         var finished = false
+        let pressedAt = Date()
         let convert: @MainActor (String, TypedTextReader.FieldWord?) -> Void = { [weak self] source, field in
             guard !finished, let self else { return }
             finished = true
             let chosen = TypedText.reconcile(buffer: word, onScreen: field?.word)
             let converted = converter.convert(chosen)
+            DebugLog.write {
+                let answer = field.map { "\($0.word.debugDescription)@\($0.caret) of \($0.before.debugDescription)" } ?? "none"
+                let elapsed = Int(Date().timeIntervalSince(pressedAt) * 1000)
+                return "convert (\(source), \(elapsed) ms) field=\(answer) chosen=\(chosen.debugDescription) -> \(converted.debugDescription)"
+            }
             // Keep the converted word, so pressing the shortcut again converts it back.
             self.monitor.rememberConversion(converted)
             self.replace(chosen, with: converted, field: field, then: target)
@@ -126,16 +140,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let finish: @MainActor () -> Void = { [weak self] in
             self?.isConverting = false
             target.select()
+            DebugLog.write { "selected \(target.id), now \(KeyboardLayout.current()?.id ?? "none")" }
         }
         // Without a caret there is nothing to check against, so the word is deleted and replaced in one go.
         guard let field, field.caret >= word.count else {
+            DebugLog.write { "delete \(word.count) unchecked, field=\(field.map { "\($0.caret)" } ?? "none")" }
             KeyInjector.replace(deleting: word.count, with: converted, then: finish)
             return
         }
         let expected = field.caret - word.count
+        let started = Date()
         KeyInjector.delete(count: word.count) { [weak self] in
             guard let self else { return }
-            self.deleteLeftovers(after: expected, of: word.count) {
+            self.deleteLeftovers(after: expected, of: word, looked: 0, repaired: 0, last: nil, started: started) {
+                DebugLog.write { "type \(converted.debugDescription)" }
                 KeyInjector.type(converted, then: finish)
             }
         }
@@ -143,33 +161,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// Deletes what a dropped key press left in front of the caret.
     ///
-    /// A look at the caret can come before the app has handled the deletes, so only a caret that has stopped moving
-    /// says a press was really dropped: deleting anything sooner would remove a character that was about to go.
+    /// A look at the caret can come before the app has handled the deletes, and an app that is slow to answer reports
+    /// both the caret and the text from before them. Only a reading that has stopped changing says a press was really
+    /// dropped: deleting anything sooner would remove characters that were about to go, and the ones in front of the
+    /// word are not its characters at all.
     private func deleteLeftovers(
         after expected: Int,
-        of count: Int,
-        looks: Int = 0,
-        repairs: Int = 0,
-        lastCaret: Int? = nil,
+        of word: String,
+        looked: Int,
+        repaired: Int,
+        last: TypedTextReader.FieldWord?,
+        started: Date,
         then done: @escaping @MainActor () -> Void
     ) {
-        guard looks < 6 else { done(); return }
+        guard looked < 8 else { done(); return }
         TypedTextReader.wordBeforeCaret { [weak self] field in
             guard let self, let field else { done(); return }
-            let left = TypedText.leftovers(caret: field.caret, expected: expected, of: count)
+            let left = TypedText.leftoverCount(of: word, in: field.before, caret: field.caret, expected: expected)
+            DebugLog.write {
+                let elapsed = Int(Date().timeIntervalSince(started) * 1000)
+                return "look \(looked) (\(elapsed) ms) caret=\(field.caret) expected=\(expected) left=\(left)"
+            }
             guard left > 0 else { done(); return }
-            guard field.caret == lastCaret else {
-                // Still moving: the app is working through the deletes. Look again shortly.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.012) {
-                    MainActor.assumeIsolated {
-                        self.deleteLeftovers(after: expected, of: count, looks: looks + 1, repairs: repairs, lastCaret: field.caret, then: done)
-                    }
+            guard field != last else {
+                guard repaired < 2 else { done(); return }
+                DebugLog.write { "repair \(left)" }
+                KeyInjector.delete(count: left) {
+                    self.deleteLeftovers(after: expected, of: word, looked: looked + 1, repaired: repaired + 1, last: nil, started: started, then: done)
                 }
                 return
             }
-            guard repairs < 2 else { done(); return }
-            KeyInjector.delete(count: left) {
-                self.deleteLeftovers(after: expected, of: count, looks: looks + 1, repairs: repairs + 1, then: done)
+            // Still moving, or read before the app handled the deletes. Look again shortly.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+                MainActor.assumeIsolated {
+                    self.deleteLeftovers(after: expected, of: word, looked: looked + 1, repaired: repaired, last: field, started: started, then: done)
+                }
             }
         }
     }

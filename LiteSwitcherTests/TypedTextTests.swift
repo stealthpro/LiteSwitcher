@@ -93,4 +93,37 @@ final class TypedTextTests: XCTestCase {
     func testLeftoversAreNeverMoreThanTheWord() {
         XCTAssertEqual(TypedText.leftovers(caret: 9, expected: 0, of: 4), 4)
     }
+
+    // MARK: - Leftovers the characters in front of the caret vouch for
+
+    func testACaretThatStoppedShortWithTheWordsCharactersIsBelieved() {
+        // "вшыл" lost three of its four characters: the first one is still there.
+        XCTAssertEqual(TypedText.leftoverCount(of: "вшыл", in: "в", caret: 1, expected: 0), 1)
+        // A dropped first press leaves the last character, which is the word's too.
+        XCTAssertEqual(TypedText.leftoverCount(of: "asd", in: "d", caret: 1, expected: 0), 1)
+    }
+
+    /// The case a second machine showed in Slack: the field answered before it had handled the deletes, so the caret
+    /// looked like it had stopped three characters short, in front of the space and the word before. Those characters
+    /// are not the word's, and deleting them erases half of that word while nothing converts it.
+    func testACaretReadLateDoesNotDeleteTheWordBefore() {
+        XCTAssertEqual(TypedText.leftoverCount(of: "asd", in: "asd ", caret: 4, expected: 1), 0)
+        XCTAssertEqual(TypedText.leftoverCount(of: "вшыл", in: "привет мир", caret: 10, expected: 6), 0)
+    }
+
+    func testCharactersThatAreNotTheWordsStopTheDeletion() {
+        XCTAssertEqual(TypedText.leftoverCount(of: "disk", in: "привет ", caret: 7, expected: 3), 0)
+        XCTAssertEqual(TypedText.leftoverCount(of: "asd", in: "qwe", caret: 3, expected: 0), 0)
+    }
+
+    func testNoLeftoversWhenTheCaretIsWhereItWasExpected() {
+        XCTAssertEqual(TypedText.leftoverCount(of: "вшыл", in: "", caret: 0, expected: 0), 0)
+        XCTAssertEqual(TypedText.leftoverCount(of: "asd", in: "asd ", caret: 4, expected: 4), 0)
+    }
+
+    /// A reading taken before the app handled the deletes shows the whole word, whose characters are its own: the
+    /// count is right for that reading, which is why a press waits for the reading to stop changing before it deletes.
+    func testAReadingFromBeforeTheDeletesCountsTheWholeWord() {
+        XCTAssertEqual(TypedText.leftoverCount(of: "asd", in: "asd asd", caret: 7, expected: 4), 3)
+    }
 }
