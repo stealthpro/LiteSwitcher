@@ -11,13 +11,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var settingsWindow: NSWindow?
     private var subscriptions = Set<AnyCancellable>()
     private var permissionTimer: Timer?
-    /// The last converter that was built. Building one translates every key of both layouts, which is wasted
-    /// work when the same pair is used again.
-    private var cachedConverter: (source: String, target: String, converter: LayoutConverter)?
+    private var instanceLock: AppInstanceLock?
+    /// Converters by the ordered pair of layouts they work between, so the same pair is not translated again.
+    private var converters: [LayoutPair: LayoutConverter] = [:]
     /// True while a press is reading the selection or the field's text, so a second press can't convert stale text.
     private var isConverting = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        guard acquireInstanceLock() else { return }
         settings.$hotkey
             .sink { [weak self] in self?.monitor.hotkey = $0 }
             .store(in: &subscriptions)
@@ -36,6 +37,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         startCheckingForUpdates()
     }
 
+    /// If another copy is already running, this one has nothing to add: it would only install a second event tap and
+    /// fight the first over every press. Quit quietly; the running copy keeps the user's permission and settings.
+    private func acquireInstanceLock() -> Bool {
+        guard let directory = AppInstanceLock.defaultDirectory() else { return true }
+        switch AppInstanceLock.acquire(in: directory) {
+        case .acquired(let lock):
+            instanceLock = lock
+            return true
+        case .heldByAnotherInstance:
+            NSApp.terminate(nil)
+            return false
+        case .failed:
+            return true
+        }
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        updateTimer?.invalidate()
+        permissionTimer?.invalidate()
+    }
+
     /// A daily check, so a released fix arrives without the user downloading the disk image again. The first check is
     /// delayed: an app that just started has no reason to hit the network before it is idle.
     private func startCheckingForUpdates() {
@@ -51,29 +73,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// Converts the typed word, or the selection, to the other keyboard layout.
     private func switchLayout() {
-        // A press that is still reading the selection would fight with the next one over the same text.
+        // A press that is still reading the selection or the field would fight with the next one over the same text.
         guard !isConverting else { return }
         let word = monitor.lastWord
+        let generation = monitor.inputGeneration
         guard let source = KeyboardLayout.current() else {
             NSSound.beep()
             return
         }
-        let candidates = KeyboardLayout.following(source)
-        let convertTo: (KeyboardLayout) -> LayoutConverter = { [self] layout in
-            converter(from: source, to: layout)
+        DebugLog.write {
+            "press source=\(source.id) buffer=\(monitor.typedWord.debugDescription) word=\(word.debugDescription)"
         }
-        guard let target = KeyboardLayout.target(among: candidates, converting: word, using: convertTo) else {
-            NSSound.beep()
-            return
-        }
-        let converter = converter(from: source, to: target)
-        DebugLog.write { "switch \(source.id) -> \(target.id) buffer=\(monitor.typedWord.debugDescription)" }
 
         // Typed text is checked first even though a selection takes precedence in principle: a selection can only
         // exist when nothing was typed, because selecting needs a click or a key that clears the buffer. Asking
         // Accessibility only when there is no typed word keeps the common press off the slow path.
         if !word.isEmpty {
-            convertTypedWord(word, using: converter, then: target)
+            convertTypedWord(word, from: source, generation: generation)
             return
         }
 
@@ -84,14 +100,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         isConverting = true
         SelectionReader.read(usingClipboardFallback: settings.readSelectionViaClipboard && selectionLikely) { [weak self] selection in
             guard let self else { return }
-            self.isConverting = false
+            // The user typed, clicked or switched layouts while the selection was being read: the press is about text
+            // that is no longer there, so leave it alone.
+            guard self.isCurrent(layout: source, since: generation) else {
+                self.isConverting = false
+                return
+            }
             guard let selection, !selection.isEmpty else {
+                self.isConverting = false
                 NSSound.beep()
                 return
             }
+            guard let target = self.target(for: "", from: source) else {
+                self.isConverting = false
+                NSSound.beep()
+                return
+            }
+            let converter = self.converter(from: source, to: target)
+            let converted = converter.convert(selection)
+            DebugLog.write {
+                "selection \(converted.debugDescription), layout \(source.id) -> \(target.id)"
+            }
+            self.selectBeforeTyping(target)
             self.monitor.typedWord = ""
             // Replaces the selection, leaving the cursor at its end with nothing selected.
-            KeyInjector.replace(deleting: 0, with: converter.convert(selection)) { target.select() }
+            KeyInjector.replace(deleting: 0, with: converted) { [weak self] in
+                self?.isConverting = false
+            }
         }
     }
 
@@ -101,24 +136,41 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// characters leaves its first letter in the other layout. The field is therefore asked for the word in front of
     /// its caret first, and its answer wins while it can be reconciled with the buffer. A press that waited for an app
     /// that doesn't answer would feel broken, so the buffer is used when the answer doesn't come quickly.
-    private func convertTypedWord(_ word: String, using converter: LayoutConverter, then target: KeyboardLayout) {
+    private func convertTypedWord(_ word: String, from source: KeyboardLayout, generation: Int) {
         let deadline = 0.04
         isConverting = true
         var finished = false
         let pressedAt = Date()
-        let convert: @MainActor (String, TypedTextReader.FieldWord?) -> Void = { [weak self] source, field in
+        let convert: @MainActor (String, TypedTextReader.FieldWord?) -> Void = { [weak self] readSource, field in
             guard !finished, let self else { return }
             finished = true
+            // A key, click or layout switch while the field was being read means this press is about text that has
+            // moved on. Deleting anything now would remove characters the user did not mean to convert.
+            guard self.isCurrent(layout: source, since: generation) else {
+                DebugLog.write { "abandon (\(readSource)): the user moved on" }
+                self.isConverting = false
+                return
+            }
             let chosen = TypedText.reconcile(buffer: word, onScreen: field?.word)
+            guard let target = self.target(for: chosen, from: source) else {
+                NSSound.beep()
+                self.isConverting = false
+                return
+            }
+            let converter = self.converter(from: source, to: target)
             let converted = converter.convert(chosen)
             DebugLog.write {
                 let answer = field.map { "\($0.word.debugDescription)@\($0.caret) of \($0.before.debugDescription)" } ?? "none"
                 let elapsed = Int(Date().timeIntervalSince(pressedAt) * 1000)
-                return "convert (\(source), \(elapsed) ms) field=\(answer) chosen=\(chosen.debugDescription) -> \(converted.debugDescription)"
+                return "convert (\(readSource), \(elapsed) ms) field=\(answer) chosen=\(chosen.debugDescription) -> \(converted.debugDescription), layout \(source.id) -> \(target.id)"
             }
+            // Select the layout before the text is touched. Selecting it afterwards left a window in which the user's
+            // next keystrokes used the old layout, and a selection that arrived late could override a layout the user
+            // had switched to by hand in the meantime.
+            self.selectBeforeTyping(target)
             // Keep the converted word, so pressing the shortcut again converts it back.
             self.monitor.rememberConversion(converted)
-            self.replace(chosen, with: converted, field: field, then: target)
+            self.replace(chosen, with: converted, field: field)
         }
         TypedTextReader.wordBeforeCaret { field in
             convert("field", field)
@@ -134,25 +186,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func replace(
         _ word: String,
         with converted: String,
-        field: TypedTextReader.FieldWord?,
-        then target: KeyboardLayout
+        field: TypedTextReader.FieldWord?
     ) {
         let finish: @MainActor () -> Void = { [weak self] in
             self?.isConverting = false
-            target.select()
-            DebugLog.write { "selected \(target.id), now \(KeyboardLayout.current()?.id ?? "none")" }
+            DebugLog.write { "typed, layout now \(KeyboardLayout.current()?.id ?? "none")" }
         }
         // Without a caret there is nothing to check against, so the word is deleted and replaced in one go.
-        guard let field, field.caret >= word.count else {
+        guard let field, field.caret >= word.utf16.count else {
             DebugLog.write { "delete \(word.count) unchecked, field=\(field.map { "\($0.caret)" } ?? "none")" }
             KeyInjector.replace(deleting: word.count, with: converted, then: finish)
             return
         }
-        let expected = field.caret - word.count
+        let expected = field.caret - word.utf16.count
         let started = Date()
         KeyInjector.delete(count: word.count) { [weak self] in
             guard let self else { return }
-            self.deleteLeftovers(after: expected, of: word, looked: 0, repaired: 0, last: nil, started: started) {
+            self.deleteLeftovers(after: expected, initial: field, of: word, looked: 0, repaired: 0, last: nil, started: started) {
                 DebugLog.write { "type \(converted.debugDescription)" }
                 KeyInjector.type(converted, then: finish)
             }
@@ -162,11 +212,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Deletes what a dropped key press left in front of the caret.
     ///
     /// A look at the caret can come before the app has handled the deletes, and an app that is slow to answer reports
-    /// both the caret and the text from before them. Only a reading that has stopped changing says a press was really
-    /// dropped: deleting anything sooner would remove characters that were about to go, and the ones in front of the
-    /// word are not its characters at all.
+    /// both the caret and the text from before them. Only a reading that has stopped changing, and that no longer
+    /// equals the field as it was before the deletes, says a press was really dropped: deleting anything sooner would
+    /// remove characters that were about to go, and the ones in front of the word are not its characters at all.
     private func deleteLeftovers(
         after expected: Int,
+        initial: TypedTextReader.FieldWord,
         of word: String,
         looked: Int,
         repaired: Int,
@@ -175,37 +226,85 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         then done: @escaping @MainActor () -> Void
     ) {
         guard looked < 8 else { done(); return }
-        TypedTextReader.wordBeforeCaret { [weak self] field in
-            guard let self, let field else { done(); return }
-            let left = TypedText.leftoverCount(of: word, in: field.before, caret: field.caret, expected: expected)
+        TypedTextReader.wordBeforeCaret { [weak self] reading in
+            guard let self else { return }
+            let step = DeletionCheck.step(
+                reading: reading,
+                initial: initial,
+                last: last,
+                word: word,
+                expected: expected,
+                repairs: repaired
+            )
             DebugLog.write {
                 let elapsed = Int(Date().timeIntervalSince(started) * 1000)
-                return "look \(looked) (\(elapsed) ms) caret=\(field.caret) expected=\(expected) left=\(left)"
+                let answer = reading.map { "\($0.word.debugDescription)@\($0.caret) of \($0.before.debugDescription)" } ?? "none"
+                return "look \(looked) (\(elapsed) ms) \(answer) expected=\(expected) step=\(step)"
             }
-            guard left > 0 else { done(); return }
-            guard field != last else {
-                guard repaired < 2 else { done(); return }
-                DebugLog.write { "repair \(left)" }
-                KeyInjector.delete(count: left) {
-                    self.deleteLeftovers(after: expected, of: word, looked: looked + 1, repaired: repaired + 1, last: nil, started: started, then: done)
+            switch step {
+            case .done:
+                done()
+            case .wait:
+                // Still moving, or read before the app handled the deletes. Look again shortly.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
+                    MainActor.assumeIsolated {
+                        self.deleteLeftovers(
+                            after: expected,
+                            initial: initial,
+                            of: word,
+                            looked: looked + 1,
+                            repaired: repaired,
+                            last: reading,
+                            started: started,
+                            then: done
+                        )
+                    }
                 }
-                return
-            }
-            // Still moving, or read before the app handled the deletes. Look again shortly.
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) {
-                MainActor.assumeIsolated {
-                    self.deleteLeftovers(after: expected, of: word, looked: looked + 1, repaired: repaired, last: field, started: started, then: done)
+            case .delete(let count):
+                DebugLog.write { "repair \(count)" }
+                KeyInjector.delete(count: count) {
+                    self.deleteLeftovers(
+                        after: expected,
+                        initial: initial,
+                        of: word,
+                        looked: looked + 1,
+                        repaired: repaired + 1,
+                        last: nil,
+                        started: started,
+                        then: done
+                    )
                 }
             }
         }
     }
 
-    private func converter(from source: KeyboardLayout, to target: KeyboardLayout) -> LayoutConverter {
-        if let cached = cachedConverter, cached.source == source.id, cached.target == target.id {
-            return cached.converter
+    /// The layout a press on `word` converts into, among the layouts after `source`.
+    private func target(for word: String, from source: KeyboardLayout) -> KeyboardLayout? {
+        KeyboardLayout.target(among: KeyboardLayout.following(source), converting: word) { [self] layout in
+            converter(from: source, to: layout)
         }
+    }
+
+    /// Selects the target before the converted text is typed, so the user's next keystroke is already in the new layout
+    /// and nothing changes the layout once the conversion is under way.
+    private func selectBeforeTyping(_ target: KeyboardLayout) {
+        let accepted = target.select()
+        DebugLog.write {
+            "select \(target.id) accepted=\(accepted), now \(KeyboardLayout.current()?.id ?? "none")"
+        }
+    }
+
+    /// Whether a press started when the buffer was in `generation` and the layout was `layout` is still about what is
+    /// on screen. Typing, clicking or switching the layout in the meantime makes it stale.
+    private func isCurrent(layout: KeyboardLayout, since generation: Int) -> Bool {
+        monitor.inputGeneration == generation && KeyboardLayout.current()?.id == layout.id
+    }
+
+    private func converter(from source: KeyboardLayout, to target: KeyboardLayout) -> LayoutConverter {
+        let key = LayoutPair(source: source.id, target: target.id)
+        if let cached = converters[key] { return cached }
         let converter = LayoutConverter(from: source, to: target)
-        cachedConverter = (source.id, target.id, converter)
+        converters[key] = converter
         return converter
     }
 
@@ -262,12 +361,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "LiteSwitcher")
 
         let menu = NSMenu()
+        let versionItem = NSMenuItem(title: "LiteSwitcher \(versionText)", action: nil, keyEquivalent: "")
+        versionItem.isEnabled = false
+        menu.addItem(versionItem)
+        menu.addItem(.separator())
         menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
         menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit LiteSwitcher", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         statusItem = item
+    }
+
+    private var versionText: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
     }
 
     @objc private func checkForUpdates() {
@@ -302,6 +409,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     /// Closing Settings while recording would leave the shortcut suspended and the app deaf to it, so stop recording.
     func windowWillClose(_ notification: Notification) {
+        settings.cancelRecordingHotkey()
+    }
+
+    /// Leaving Settings while recording would suspend the shortcut with no window visible to end it.
+    func windowDidResignKey(_ notification: Notification) {
         settings.cancelRecordingHotkey()
     }
 }

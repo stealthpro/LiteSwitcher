@@ -92,7 +92,7 @@ Grant Accessibility once to a build signed that way, and later updates keep the 
 2. Press the shortcut (⌃⌘ by default).
 3. To convert typed text back, press it again. A converted selection can't be converted back this way.
 
-The menu bar item shows the app's menu, including Settings and Quit. LiteSwitcher has no Dock icon and no window. The Settings window also shows the app version and has its own Quit button.
+The menu bar item shows the app's menu with its version, Check for Updates…, Settings and Quit. LiteSwitcher has no Dock icon and no window. The Settings window also shows the app version and has its own Quit button.
 
 Settings has a **Convert selections in apps that don't report them** switch, on by default. Those apps are read with ⌘C and your clipboard is restored. In an editor that copies the current line when nothing is selected, a press with a bare cursor converts that line, so the switch is there if you would rather it did nothing at all.
 
@@ -101,11 +101,13 @@ Settings has a **Convert selections in apps that don't report them** switch, on 
 | File | Purpose |
 | --- | --- |
 | `LiteSwitcher/AppDelegate.swift` | Menu bar item, permission alert, and conversion flow |
+| `LiteSwitcher/AppInstanceLock.swift` | Keeps a second copy of the app from running |
 | `LiteSwitcher/main.swift` | Entry point; creates the app delegate |
 | `LiteSwitcher/KeyboardMonitor.swift` | Event tap, shortcut matching, and the typing buffer |
 | `LiteSwitcher/KeyboardLayout.swift` | Reads layouts through Text Input Sources and builds the converter |
 | `LiteSwitcher/TextInput.swift` | Types replacement text and presses ⌘C for the clipboard fallback |
 | `LiteSwitcher/SelectionReader.swift` | Reads the selection: Accessibility first, then ⌘C, off the main thread |
+| `LiteSwitcher/DebugLog.swift` | Opt-in log of the steps a press takes, for explaining a problem on a specific machine |
 | `LiteSwitcher/UpdateChecker.swift` | Asks GitHub for the latest release and decides whether it is newer |
 | `LiteSwitcher/UpdateInstaller.swift` | Downloads, verifies, swaps and reopens the app |
 | `LiteSwitcher/UpdateController.swift` | Daily check, update alert, and Settings status |

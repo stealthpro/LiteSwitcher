@@ -107,12 +107,13 @@ enum SelectionReader {
     /// (a surrogate pair) is refused rather than returned broken.
     nonisolated static func substring(of text: String, in range: CFRange) -> String? {
         guard range.location >= 0, range.length > 0 else { return nil }
-        let units = Array(text.utf16)
-        guard range.location <= units.count, range.length <= units.count - range.location else { return nil }
-        let slice = units[range.location ..< range.location + range.length]
+        let units = text.utf16
+        guard let start = units.index(units.startIndex, offsetBy: range.location, limitedBy: units.endIndex),
+              let end = units.index(start, offsetBy: range.length, limitedBy: units.endIndex) else { return nil }
+        let slice = units[start..<end]
         guard let first = slice.first, let last = slice.last,
               !(0xDC00...0xDFFF).contains(first), !(0xD800...0xDBFF).contains(last) else { return nil }
-        return String(utf16CodeUnits: Array(slice), count: slice.count)
+        return String(decoding: slice, as: UTF16.self)
     }
 }
 

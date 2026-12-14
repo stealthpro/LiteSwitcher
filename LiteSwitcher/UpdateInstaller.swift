@@ -71,6 +71,8 @@ enum UpdateInstaller {
             } else {
                 result = .failure(.downloadFailed("The download produced no file."))
             }
+            // The session is only for this download; release its connections and caches once the task is done.
+            session.finishTasksAndInvalidate()
             DispatchQueue.main.async { completion(result) }
         }.resume()
     }

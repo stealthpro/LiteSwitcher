@@ -227,6 +227,25 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertFalse(settings.isRecordingHotkey)
     }
 
+    /// A modifier that was released before another was pressed was never held together with it, so it must not end
+    /// up in the shortcut.
+    func testModifiersThatWereNeverHeldTogetherAreNotAShortcut() {
+        let temp = TempDefaults()
+        defer { temp.cleanUp() }
+        let settings = AppSettings(defaults: temp.defaults)
+        startRecording(settings)
+
+        _ = settings.record(flagsChanged([.control]))
+        _ = settings.record(flagsChanged([.control, .command]))
+        _ = settings.record(flagsChanged([.command]))
+        _ = settings.record(flagsChanged([.command, .option]))
+        _ = settings.record(flagsChanged([.option]))
+        _ = settings.record(flagsChanged([]))
+
+        XCTAssertEqual(settings.hotkey, .defaultShortcut)
+        XCTAssertTrue(settings.isRecordingHotkey, "the user can still record a real combination")
+    }
+
     func testCancellingWithoutAKeyLeavesTheShortcutAlone() {
         let temp = TempDefaults()
         defer { temp.cleanUp() }

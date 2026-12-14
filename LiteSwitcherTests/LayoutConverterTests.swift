@@ -69,6 +69,15 @@ final class LayoutConverterTests: XCTestCase {
         XCTAssertEqual(mixed.convert("a"), "ф")
     }
 
+    /// A mixed word goes in the direction the converter was built for, so the two directions of a pair are not
+    /// interchangeable and the cache must keep them apart.
+    func testTheDirectionMattersForAMixedWord() {
+        let reversed = LayoutConverter(forward: backward, backward: forward)
+        XCTAssertEqual(converter.convert("aф"), "фф")
+        XCTAssertEqual(reversed.convert("aф"), "aa")
+        XCTAssertNotEqual(LayoutPair(source: "a", target: "b"), LayoutPair(source: "b", target: "a"))
+    }
+
     /// The real layouts are only on the machine that has both installed, so this test skips elsewhere.
     func testConvertsTheDocumentedExampleOnTheRealLayouts() throws {
         guard let current = KeyboardLayout.current(), let next = KeyboardLayout.next(after: current) else {

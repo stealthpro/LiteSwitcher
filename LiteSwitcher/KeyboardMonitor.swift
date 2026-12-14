@@ -17,6 +17,9 @@ final class KeyboardMonitor {
     /// for those presses ⌘C, which in some editors copies the current line when nothing is selected. Keeping track of
     /// the gesture keeps that fallback off a bare cursor.
     private(set) var selectionLikely = false
+    /// Bumped for every key press or click the user makes. Work that a press starts asynchronously compares it
+    /// before touching the text: a key or click in the meantime means the press is no longer about what is on screen.
+    private(set) var inputGeneration = 0
     var onHotkey: (() -> Void)?
     /// Whether a password field has secure input on. A closure so tests can state the answer themselves.
     var isSecureInputEnabled: () -> Bool = { IsSecureEventInputEnabled() }
@@ -84,6 +87,7 @@ final class KeyboardMonitor {
             }
 
         case .leftMouseDown:
+            inputGeneration += 1
             // The click may have moved the cursor, so the remembered word is no longer before it.
             typedWord = ""
             // A second or third click selects a word or a paragraph, and Shift-click extends the selection.
@@ -91,10 +95,12 @@ final class KeyboardMonitor {
             selectionLikely = clicks >= 2 || event.flags.contains(.maskShift)
 
         case .leftMouseDragged:
+            inputGeneration += 1
             // Dragging over text selects it. The tap never sees the drag itself, only that it happened.
             selectionLikely = true
 
         case .rightMouseDown, .otherMouseDown:
+            inputGeneration += 1
             // A right click opens a menu without moving the caret, so it leaves a selection alone.
             typedWord = ""
 
@@ -152,6 +158,13 @@ final class KeyboardMonitor {
     /// Internal so tests can feed text without building a `CGEvent`. The text is an autoclosure because reading it
     /// copies the event's characters, which is wasted for the keys that only move the cursor or delete.
     func trackTyping(keyCode: UInt16, modifiers: NSEvent.ModifierFlags, text: @autoclosure () -> String) {
+        inputGeneration += 1
+        // Keys pressed while the shortcut is being recorded belong to Settings, not to the text the user is typing.
+        if isSuspended {
+            typedWord = ""
+            selectionLikely = false
+            return
+        }
         // Select All is the one shortcut that creates a selection instead of ending one.
         if modifiers.contains(.command), Int(keyCode) == kVK_ANSI_A {
             typedWord = ""

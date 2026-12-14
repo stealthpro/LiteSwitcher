@@ -21,14 +21,32 @@ enum TypedText {
     /// field the user typed in — and the buffer stays in charge.
     nonisolated static func reconcile(buffer: String, onScreen: String?) -> String {
         guard let onScreen, !onScreen.isEmpty, !buffer.isEmpty else { return buffer }
+        guard onScreen != buffer else { return buffer }
         let typed = trimmedEnd(buffer)
         let shown = trimmedEnd(onScreen)
-        guard shown != typed, shown.hasSuffix(typed) || typed.hasSuffix(shown) else { return buffer }
-        return onScreen
+        guard !typed.isEmpty, !shown.isEmpty else { return buffer }
+        if shown == typed {
+            // Only the spaces after the word differ. Whichever side has more of them has seen more typing: a field
+            // that is ahead by a space means the tap missed that key, while the buffer is ahead when the field has
+            // not yet caught up. Either way the longer one is the one that was typed.
+            return onScreen.count > buffer.count ? onScreen : buffer
+        }
+        // The sides missed different characters of the same word, or the field has characters the buffer missed.
+        // A field lagging behind the app can only be missing characters at the end, never showing extra ones. A
+        // difference of more than a couple of characters is more likely another word than a key the tap missed.
+        if shown.hasSuffix(typed) || typed.hasSuffix(shown) { return onScreen }
+        if shown.hasPrefix(typed), shown.count - typed.count <= 2 { return onScreen }
+        if typed.count >= 2, isSubsequence(typed, of: shown), shown.count - typed.count <= 2 { return onScreen }
+        // The field is missing characters at the end: the buffer may just be ahead of a lagging read, so the buffer
+        // stays in charge. Characters missing anywhere else mean the app dropped a key, and the field is the word.
+        if typed.hasPrefix(shown) { return buffer }
+        if shown.count >= 2, isSubsequence(shown, of: typed), typed.count - shown.count <= 2 { return onScreen }
+        return buffer
     }
 
     /// How many characters a deletion left in front of the caret, given where the caret was expected to end up. A
     /// posted key press is occasionally dropped, and the characters it was meant to remove stay where they were.
+    /// `count` is in UTF-16 units, the unit the caret is reported in.
     nonisolated static func leftovers(caret: Int, expected: Int, of count: Int) -> Int {
         min(max(0, caret - expected), count)
     }
@@ -41,11 +59,19 @@ enum TypedText {
     /// between them — which is what a press that leaves the first word of a phrase half erased looks like. The
     /// characters in front of the caret give that away: what a delete leaves behind is always made of the word's own
     /// characters, so a tail that holds anything else is not a leftover of this word, however far back the caret is.
+    /// Returns the number of characters to delete, since a Delete key removes one character wherever its bytes are.
     nonisolated static func leftoverCount(of word: String, in text: String, caret: Int, expected: Int) -> Int {
-        let left = leftovers(caret: caret, expected: expected, of: word.count)
-        guard left > 0, text.count >= left else { return 0 }
-        guard text.suffix(left).allSatisfy({ word.contains($0) }) else { return 0 }
-        return left
+        let units = leftovers(caret: caret, expected: expected, of: word.utf16.count)
+        guard units > 0, text.utf16.count >= units else { return 0 }
+        let suffix = text.utf16.suffix(units)
+        // A suffix that starts with the second half of a surrogate pair is not a character; don't delete from it.
+        guard let first = suffix.first, let last = suffix.last,
+              !(0xDC00...0xDFFF).contains(first), !(0xD800...0xDBFF).contains(last) else { return 0 }
+        let remaining = String(decoding: suffix, as: UTF16.self)
+        // Deletes are taken from the end, so what a dropped delete leaves is a prefix of the word. Requiring that,
+        // rather than just characters the word contains, keeps a stale reading of an earlier word from counting.
+        guard word.hasPrefix(remaining) else { return 0 }
+        return remaining.count
     }
 
     /// Drops the spaces after the word. Both sides carry the same ones in the case above, and comparing without them
@@ -53,6 +79,47 @@ enum TypedText {
     private nonisolated static func trimmedEnd(_ word: String) -> String {
         guard let end = word.lastIndex(where: { !$0.isWhitespace }) else { return "" }
         return String(word[...end])
+    }
+
+    /// Whether `shorter` is contained, in order, in `longer`. Used to tell a word the app dropped a middle character
+    /// from (or that the tap missed) from a different word entirely.
+    private nonisolated static func isSubsequence(_ shorter: String, of longer: String) -> Bool {
+        var remaining = longer[...]
+        for character in shorter {
+            guard let found = remaining.firstIndex(of: character) else { return false }
+            remaining = remaining[remaining.index(after: found)...]
+        }
+        return !shorter.isEmpty
+    }
+}
+
+/// What to do about a look at the field after the deletes were posted.
+enum DeletionCheck {
+    enum Step: Equatable {
+        case done
+        case wait
+        case delete(Int)
+    }
+
+    /// `initial` is the field reading the deletion was planned from and `last` the previous look.
+    ///
+    /// A reading that still equals `initial` is either stale or comes from an app that has not handled the deletes
+    /// yet. It never justifies more deletes: its characters may be the whole word rather than a remainder of it, and
+    /// the text in front of the word is not the word's at all.
+    nonisolated static func step(
+        reading: TypedTextReader.FieldWord?,
+        initial: TypedTextReader.FieldWord,
+        last: TypedTextReader.FieldWord?,
+        word: String,
+        expected: Int,
+        repairs: Int
+    ) -> Step {
+        guard let reading else { return .done }
+        let left = TypedText.leftoverCount(of: word, in: reading.before, caret: reading.caret, expected: expected)
+        guard left > 0 else { return .done }
+        guard reading != initial else { return .wait }
+        guard reading != last else { return repairs < 2 ? .delete(left) : .done }
+        return .wait
     }
 }
 
@@ -62,8 +129,9 @@ enum TypedText {
 /// app that doesn't answer must not hold the press up for long. Apps that don't report a caret or their text (Zed's
 /// editor, Chromium's rich editors) answer with nothing and the buffer is used as before.
 enum TypedTextReader {
-    /// How much text in front of the caret is read. A word is far shorter; the read stays small on purpose.
-    nonisolated static let window = 64
+    /// How much text in front of the caret is read. The typing buffer holds at most 1000 characters, so this covers
+    /// the whole word even when every character takes a surrogate pair; reading more than a word is still cheap.
+    nonisolated static let window = 4096
     /// Seconds to wait for the app, well under the second the selection read allows: this read delays the very
     /// conversion it is there to correct.
     nonisolated static let messagingTimeout: Float = 0.05

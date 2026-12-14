@@ -11,8 +11,10 @@ import Foundation
 ///
 /// The file is `~/Library/Logs/LiteSwitcher.log`.
 enum DebugLog {
-    /// Read on the first line, so turning the log on takes effect on the next press rather than on the next launch.
-    nonisolated static let isEnabled = UserDefaults.standard.bool(forKey: "debugLog")
+    /// Read for every line, so turning the log on takes effect on the next press rather than on the next launch.
+    nonisolated static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: "debugLog")
+    }
 
     nonisolated static let fileURL = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/LiteSwitcher.log")
@@ -26,7 +28,7 @@ enum DebugLog {
     /// Appends one line: the seconds since this process started, then the message. The message is a closure so that it
     /// is only built when the log is on, and not on every press otherwise.
     static func write(_ message: () -> String) {
-        guard isEnabled else { return }
+        guard isEnabled() else { return }
         let line = String(format: "%.3f ", Date().timeIntervalSince(startedAt)) + message() + "\n"
         queue.async {
             let manager = FileManager.default

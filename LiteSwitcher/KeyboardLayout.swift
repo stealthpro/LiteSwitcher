@@ -7,7 +7,8 @@ struct KeyboardLayout {
     fileprivate let data: Data
 
     static func current() -> KeyboardLayout? {
-        layout(from: TISCopyCurrentKeyboardInputSource().takeRetainedValue())
+        guard let source = TISCopyCurrentKeyboardInputSource() else { return nil }
+        return layout(from: source.takeRetainedValue())
     }
 
     /// The layouts after `current` in the user's list of enabled layouts, wrapping around: the order a press cycles
@@ -39,8 +40,10 @@ struct KeyboardLayout {
         return candidates.first { converter($0).convert(word) != word } ?? first
     }
 
-    func select() {
-        TISSelectInputSource(source)
+    /// Selects this layout, returning whether the system accepted the request.
+    @discardableResult
+    func select() -> Bool {
+        TISSelectInputSource(source) == noErr
     }
 
     /// The character produced by a key with the given Carbon modifier state (0x02 = Shift, 0x08 = Option).
@@ -84,6 +87,15 @@ struct KeyboardLayout {
         let id = Unmanaged<CFString>.fromOpaque(rawID).takeUnretainedValue() as String
         return KeyboardLayout(source: source, id: id, data: data)
     }
+}
+
+/// Identifies the ordered pair of layouts a converter works between.
+///
+/// The order matters: a word with letters of both layouts is converted in the direction the converter was built for,
+/// so a converter for A → B can turn such a word differently than one for B → A.
+struct LayoutPair: Hashable {
+    let source: String
+    let target: String
 }
 
 /// Converts text typed on one layout into what the same physical keys produce on the other, in both directions.

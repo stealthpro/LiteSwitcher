@@ -243,6 +243,16 @@ final class KeyboardMonitorTests: XCTestCase {
         XCTAssertEqual(fired, 0)
     }
 
+    func testKeysPressedWhileRecordingTheShortcutAreNotTyping() {
+        let monitor = monitor()
+        type("ab", into: monitor)
+        monitor.isSuspended = true
+
+        type("k", into: monitor)
+
+        XCTAssertEqual(monitor.typedWord, "", "the recorded key must not become text to convert")
+    }
+
     func testInjectedEventsAreNotTreatedAsTyping() {
         let monitor = monitor(commandK())
         var fired = 0
@@ -463,5 +473,38 @@ final class KeyboardMonitorTests: XCTestCase {
         _ = monitor.handle(.rightMouseDown, rightClick)
         XCTAssertTrue(monitor.takeSelectionLikely())
         XCTAssertEqual(monitor.typedWord, "", "a click still ends the remembered word")
+    }
+
+    // MARK: - A press stopped by the user typing
+
+    func testTypingAndClickingAdvanceTheInputGeneration() {
+        let monitor = monitor()
+        let start = monitor.inputGeneration
+        type("a", into: monitor)
+        XCTAssertEqual(monitor.inputGeneration, start + 1)
+
+        let click = CGEvent(mouseEventSource: nil, mouseType: .leftMouseDown, mouseCursorPosition: .zero, mouseButton: .left)!
+        _ = monitor.handle(.leftMouseDown, click)
+        XCTAssertEqual(monitor.inputGeneration, start + 2)
+
+        _ = monitor.handle(.leftMouseDragged, drag())
+        XCTAssertEqual(monitor.inputGeneration, start + 3)
+    }
+
+    func testTheShortcutItselfAndInjectedEventsDoNotAdvanceTheGeneration() {
+        let monitor = monitor(commandK())
+        let start = monitor.inputGeneration
+
+        let shortcut = keyDown(40, "k", flags: [.maskControl, .maskCommand])
+        XCTAssertFalse(passes(monitor.handle(.keyDown, shortcut)))
+        XCTAssertEqual(monitor.inputGeneration, start)
+
+        let injected = keyDown(0, "x")
+        injected.setIntegerValueField(.eventSourceUserData, value: KeyInjector.marker)
+        XCTAssertTrue(passes(monitor.handle(.keyDown, injected)))
+        XCTAssertEqual(monitor.inputGeneration, start)
+
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskControl]))
+        XCTAssertEqual(monitor.inputGeneration, start, "releasing the shortcut's modifiers is not new typing")
     }
 }

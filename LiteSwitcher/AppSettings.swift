@@ -105,13 +105,15 @@ final class AppSettings: ObservableObject {
         }
 
         // flagsChanged: collect modifiers while they are held, and commit once all of them are released.
-        heldModifiers.formUnion(modifiers)
+        // The event carries the whole held set, so it replaces the previous one: only modifiers held together count.
         if modifiers.isEmpty {
             if heldModifiers.rawValue.nonzeroBitCount >= 2 {
                 hotkey = Hotkey(keyCode: nil, keyName: nil, modifiers: heldModifiers.rawValue)
                 cancelRecordingHotkey()
             }
             heldModifiers = []
+        } else {
+            heldModifiers = modifiers
         }
         return nil
     }

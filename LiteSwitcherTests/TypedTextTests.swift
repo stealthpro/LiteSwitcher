@@ -44,18 +44,45 @@ final class TypedTextTests: XCTestCase {
         XCTAssertEqual(TypedText.reconcile(buffer: "шыл ", onScreen: "вшыл "), "вшыл ")
     }
 
-    /// The field has the trailing space, the buffer does not: the letters agree, and the buffer's count is the one that
-    /// matches the field, because a space typed last may still be in flight when the field is asked.
-    func testATrailingSpaceIsNotADifference() {
+    /// A space typed last may still be in flight when the field is asked, so the buffer's space is kept.
+    func testATrailingSpaceInTheBufferIsKept() {
         XCTAssertEqual(TypedText.reconcile(buffer: "вшыл ", onScreen: "вшыл"), "вшыл ")
-        XCTAssertEqual(TypedText.reconcile(buffer: "вшыл", onScreen: "вшыл "), "вшыл")
+        XCTAssertEqual(TypedText.reconcile(buffer: "вшыл   ", onScreen: "вшыл "), "вшыл   ")
+    }
+
+    /// Conversely, a field that is ahead by a space has seen a key the tap missed.
+    func testATrailingSpaceTheFieldSeesWins() {
+        XCTAssertEqual(TypedText.reconcile(buffer: "вшыл", onScreen: "вшыл "), "вшыл ")
+        XCTAssertEqual(TypedText.reconcile(buffer: "вшыл ", onScreen: "вшыл   "), "вшыл   ")
     }
 
     /// The field is showing other text — a different control, or the app in front of the one typed in. Its word must
     /// not be converted over the user's.
     func testTheBufferStaysWhenTheFieldShowsOtherText() {
         XCTAssertEqual(TypedText.reconcile(buffer: "вшыл", onScreen: "hello"), "вшыл")
+        XCTAssertEqual(TypedText.reconcile(buffer: "disk", onScreen: "dusk"), "disk")
         XCTAssertEqual(TypedText.reconcile(buffer: "disk", onScreen: "diskette"), "disk")
+    }
+
+    /// A field with more characters than the buffer cannot be behind it: the extra characters are a key the tap
+    /// missed, and using the buffer would delete only part of the word on screen.
+    func testTheFieldWinsWhenItHasExtraTrailingCharacters() {
+        XCTAssertEqual(TypedText.reconcile(buffer: "вшы", onScreen: "вшыл"), "вшыл")
+        XCTAssertEqual(TypedText.reconcile(buffer: "dis", onScreen: "disk"), "disk")
+    }
+
+    /// A difference larger than a key press or two is another word, not the tap missing the end of this one.
+    func testADifferenceTooLargeToBeAMissedKeyIsIgnored() {
+        XCTAssertEqual(TypedText.reconcile(buffer: "disk", onScreen: "diskette"), "disk")
+        XCTAssertEqual(TypedText.reconcile(buffer: "abc", onScreen: "b"), "abc")
+    }
+
+    /// Characters missing in the middle of the word are a dropped key, not a field that is behind: a lagging read
+    /// only misses the end.
+    func testTheFieldWinsWhenACharacterInTheMiddleIsMissing() {
+        XCTAssertEqual(TypedText.reconcile(buffer: "asdf", onScreen: "adf"), "adf")
+        XCTAssertEqual(TypedText.reconcile(buffer: "adf", onScreen: "asdf"), "asdf")
+        XCTAssertEqual(TypedText.reconcile(buffer: "ghbdtn", onScreen: "ghbtn"), "ghbtn")
     }
 
     func testNoAnswerFromTheFieldLeavesTheBuffer() {
@@ -99,8 +126,29 @@ final class TypedTextTests: XCTestCase {
     func testACaretThatStoppedShortWithTheWordsCharactersIsBelieved() {
         // "вшыл" lost three of its four characters: the first one is still there.
         XCTAssertEqual(TypedText.leftoverCount(of: "вшыл", in: "в", caret: 1, expected: 0), 1)
-        // A dropped first press leaves the last character, which is the word's too.
-        XCTAssertEqual(TypedText.leftoverCount(of: "asd", in: "d", caret: 1, expected: 0), 1)
+        // Deletes are taken from the end, so what a dropped delete leaves is always a prefix of the word.
+        XCTAssertEqual(TypedText.leftoverCount(of: "asd", in: "a", caret: 1, expected: 0), 1)
+        XCTAssertEqual(TypedText.leftoverCount(of: "asd", in: "as", caret: 2, expected: 0), 2)
+    }
+
+    /// A character that the word contains but that is not in front of the caret's prefix is not what the deletes
+    /// left behind.
+    func testALetterFromLaterInTheWordIsNotALeftover() {
+        XCTAssertEqual(TypedText.leftoverCount(of: "asd", in: "d", caret: 1, expected: 0), 0)
+        XCTAssertEqual(TypedText.leftoverCount(of: "asd", in: "s", caret: 1, expected: 0), 0)
+    }
+
+    /// Carets are reported in UTF-16 units while a Delete removes one character; an emoji is two units and one
+    /// character. The count returned is the number of characters to delete.
+    func testEmojiCountAsOneCharacterAndTwoUTF16Units() {
+        XCTAssertEqual(TypedText.leftoverCount(of: "🙂a", in: "🙂a", caret: 3, expected: 0), 2)
+        XCTAssertEqual(TypedText.leftoverCount(of: "🙂a", in: "🙂", caret: 2, expected: 0), 1)
+        XCTAssertEqual(TypedText.leftovers(caret: 4, expected: 1, of: "🙂a".utf16.count), 3)
+    }
+
+    /// A caret placed in the middle of a surrogate pair cannot be acted on.
+    func testACaretInsideASurrogatePairIsIgnored() {
+        XCTAssertEqual(TypedText.leftoverCount(of: "🙂", in: "🙂", caret: 1, expected: 0), 0)
     }
 
     /// The case a second machine showed in Slack: the field answered before it had handled the deletes, so the caret
@@ -125,5 +173,55 @@ final class TypedTextTests: XCTestCase {
     /// count is right for that reading, which is why a press waits for the reading to stop changing before it deletes.
     func testAReadingFromBeforeTheDeletesCountsTheWholeWord() {
         XCTAssertEqual(TypedText.leftoverCount(of: "asd", in: "asd asd", caret: 7, expected: 4), 3)
+    }
+
+    // MARK: - Deciding what a look at the field means
+
+    private func field(_ word: String, _ caret: Int, _ before: String) -> TypedTextReader.FieldWord {
+        TypedTextReader.FieldWord(word: word, caret: caret, before: before)
+    }
+
+    func testAReadingThatHasNotChangedDoesNotJustifyMoreDeletes() {
+        let initial = field("asd", 7, "asd asd")
+        XCTAssertEqual(
+            DeletionCheck.step(reading: initial, initial: initial, last: nil, word: "asd", expected: 4, repairs: 0),
+            .wait
+        )
+    }
+
+    func testAStableReadingOfWhatTheDeletesLeftIsDeleted() {
+        let initial = field("asd", 7, "asd asd")
+        let progress = field("as", 6, "asd as")
+        XCTAssertEqual(
+            DeletionCheck.step(reading: progress, initial: initial, last: nil, word: "asd", expected: 4, repairs: 0),
+            .wait,
+            "the first look only establishes a baseline"
+        )
+        XCTAssertEqual(
+            DeletionCheck.step(reading: progress, initial: initial, last: progress, word: "asd", expected: 4, repairs: 0),
+            .delete(2)
+        )
+    }
+
+    func testTheNumberOfRepairsIsBounded() {
+        let initial = field("asd", 7, "asd asd")
+        let progress = field("as", 6, "asd as")
+        XCTAssertEqual(
+            DeletionCheck.step(reading: progress, initial: initial, last: progress, word: "asd", expected: 4, repairs: 2),
+            .done
+        )
+    }
+
+    func testNoLeftoversAndNoAnswerEndTheCheck() {
+        let initial = field("asd", 7, "asd asd")
+        let clean = field("", 4, "asd ")
+        XCTAssertEqual(
+            DeletionCheck.step(reading: clean, initial: initial, last: nil, word: "asd", expected: 4, repairs: 0),
+            .done
+        )
+        XCTAssertEqual(
+            DeletionCheck.step(reading: nil, initial: initial, last: nil, word: "asd", expected: 4, repairs: 0),
+            .done
+        )
     }
 }
