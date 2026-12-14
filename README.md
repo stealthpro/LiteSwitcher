@@ -123,7 +123,7 @@ Settings has a **Convert selections in apps that don't report them** switch, on 
 
 Release builds are written to `dist/`, which is git-ignored.
 
-`AGENTS.md` has more detail on threading and architecture for contributors.
+`AGENTS.md` has more detail on threading and architecture for contributors. `ROADMAP.md` lists planned work and ideas.
 
 ## License
 
