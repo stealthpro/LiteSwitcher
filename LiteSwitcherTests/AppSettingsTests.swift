@@ -71,7 +71,9 @@ final class AppSettingsTests: XCTestCase {
         let saved = Hotkey(keyCode: 40, keyName: "K", modifiers: NSEvent.ModifierFlags([.control, .command]).rawValue)
         temp.defaults.set(try JSONEncoder().encode(saved), forKey: hotkeyKey)
 
-        XCTAssertEqual(AppSettings(defaults: temp.defaults).hotkey, saved)
+        let settings = AppSettings(defaults: temp.defaults)
+        XCTAssertEqual(settings.hotkey, saved)
+        XCTAssertNil(settings.hotkeyNotice)
     }
 
     func testFallsBackToTheDefaultWhenTheSavedDataIsCorrupt() {
@@ -86,7 +88,11 @@ final class AppSettingsTests: XCTestCase {
         let temp = TempDefaults()
         defer { temp.cleanUp() }
         let settings = AppSettings(defaults: temp.defaults)
-        let changed = Hotkey(keyCode: 1, keyName: "S", modifiers: NSEvent.ModifierFlags([.option]).rawValue)
+        let changed = Hotkey(
+            keyCode: 1,
+            keyName: "S",
+            modifiers: NSEvent.ModifierFlags([.control, .option]).rawValue
+        )
 
         settings.hotkey = changed
 
@@ -132,6 +138,25 @@ final class AppSettingsTests: XCTestCase {
         XCTAssertFalse(AppSettings(defaults: temp.defaults).automaticallyChecksForUpdates)
     }
 
+    // MARK: - Diagnostics
+
+    func testDebugLoggingIsOffByDefault() {
+        let temp = TempDefaults()
+        defer { temp.cleanUp() }
+        XCTAssertFalse(AppSettings(defaults: temp.defaults).debugLogging)
+    }
+
+    func testTurningDebugLoggingOnPersistsIt() {
+        let temp = TempDefaults()
+        defer { temp.cleanUp() }
+        let settings = AppSettings(defaults: temp.defaults)
+
+        settings.debugLogging = true
+
+        XCTAssertTrue(AppSettings(defaults: temp.defaults).debugLogging)
+        XCTAssertEqual(temp.defaults.object(forKey: "debugLog") as? Bool, true)
+    }
+
     func testTheLastUpdateCheckIsRemembered() {
         let temp = TempDefaults()
         defer { temp.cleanUp() }
@@ -168,10 +193,10 @@ final class AppSettingsTests: XCTestCase {
         let settings = AppSettings(defaults: temp.defaults)
         startRecording(settings)
 
-        _ = settings.record(keyDown(1, "s", modifiers: [.option]))
+        _ = settings.record(keyDown(1, "s", modifiers: [.control, .option]))
 
         XCTAssertEqual(settings.hotkey.keyName, "S")
-        XCTAssertEqual(settings.hotkey.displayString, "⌥S")
+        XCTAssertEqual(settings.hotkey.displayString, "⌃⌥S")
     }
 
     func testEscapeCancelsRecordingWithoutChangingTheShortcut() {
@@ -256,5 +281,61 @@ final class AppSettingsTests: XCTestCase {
 
         XCTAssertFalse(settings.isRecordingHotkey)
         XCTAssertEqual(settings.hotkey, .defaultShortcut)
+    }
+
+    // MARK: - Refusing dangerous shortcuts
+
+    private let commandC = Hotkey(
+        keyCode: UInt16(kVK_ANSI_C),
+        keyName: "C",
+        modifiers: NSEvent.ModifierFlags([.command]).rawValue
+    )
+
+    func testARefusedShortcutDoesNotReplaceTheSavedOneAndRecordingContinues() {
+        let temp = TempDefaults()
+        defer { temp.cleanUp() }
+        let settings = AppSettings(defaults: temp.defaults)
+        startRecording(settings)
+
+        _ = settings.record(keyDown(UInt16(kVK_ANSI_C), "c", modifiers: [.command]))
+
+        XCTAssertEqual(settings.hotkey, .defaultShortcut)
+        XCTAssertTrue(settings.isRecordingHotkey, "the user can try another combination")
+        XCTAssertEqual(settings.hotkeyNotice, .rejected(commandC, .menuShortcut))
+
+        _ = settings.record(keyDown(40, "k", modifiers: [.command, .control]))
+
+        XCTAssertEqual(settings.hotkey.keyCode, 40)
+        XCTAssertFalse(settings.isRecordingHotkey)
+        XCTAssertNil(settings.hotkeyNotice, "a valid recording clears the warning")
+    }
+
+    func testAnOptionOnlyShortcutIsRefusedBecauseItTypesCharacters() {
+        let temp = TempDefaults()
+        defer { temp.cleanUp() }
+        let settings = AppSettings(defaults: temp.defaults)
+        startRecording(settings)
+
+        _ = settings.record(keyDown(UInt16(kVK_ANSI_S), "s", modifiers: [.option]))
+
+        let refused = Hotkey(
+            keyCode: UInt16(kVK_ANSI_S),
+            keyName: "S",
+            modifiers: NSEvent.ModifierFlags([.option]).rawValue
+        )
+        XCTAssertEqual(settings.hotkey, .defaultShortcut)
+        XCTAssertEqual(settings.hotkeyNotice, .rejected(refused, .typesCharacters))
+    }
+
+    func testASavedDangerousShortcutIsResetToTheDefault() throws {
+        let temp = TempDefaults()
+        defer { temp.cleanUp() }
+        temp.defaults.set(try JSONEncoder().encode(commandC), forKey: hotkeyKey)
+
+        let settings = AppSettings(defaults: temp.defaults)
+
+        XCTAssertEqual(settings.hotkey, .defaultShortcut)
+        XCTAssertEqual(settings.hotkeyNotice, .reset(commandC, .menuShortcut))
+        XCTAssertNil(temp.defaults.data(forKey: hotkeyKey), "the refused value is not loaded again")
     }
 }

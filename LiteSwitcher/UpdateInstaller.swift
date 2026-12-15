@@ -18,17 +18,20 @@ enum UpdateInstaller {
         var errorDescription: String? {
             switch self {
             case .readOnlyLocation:
-                return "LiteSwitcher is running from a read-only place. Move it to the Applications folder and try again."
+                return String(localized: "LiteSwitcher is running from a read-only place. Move it to the Applications folder and try again.")
             case .downloadFailed(let reason):
-                return "The update could not be downloaded. \(reason)"
+                return String(format: String(localized: "The update could not be downloaded. %@"), reason)
             case .mountFailed:
-                return "The downloaded disk image could not be opened."
+                return String(localized: "The downloaded disk image could not be opened.")
             case .appMissingFromImage:
-                return "LiteSwitcher was not found in the downloaded disk image."
+                return String(localized: "LiteSwitcher was not found in the downloaded disk image.")
             case .versionMismatch(let version):
-                return "The downloaded app is version \(version), which is not the version offered."
+                return String(
+                    format: String(localized: "The downloaded app is version %@, which is not the version offered."),
+                    version.description
+                )
             case .copyFailed(let reason):
-                return "The update could not be prepared. \(reason)"
+                return String(format: String(localized: "The update could not be prepared. %@"), reason)
             }
         }
     }
@@ -65,11 +68,13 @@ enum UpdateInstaller {
             if let error {
                 result = .failure(.downloadFailed(error.localizedDescription))
             } else if let status = (response as? HTTPURLResponse)?.statusCode, status != 200 {
-                result = .failure(.downloadFailed("GitHub answered with status \(status)."))
+                result = .failure(.downloadFailed(
+                    String(format: String(localized: "GitHub answered with status %@."), String(status))
+                ))
             } else if let location {
                 result = stage(dmg: location, update: update, target: target)
             } else {
-                result = .failure(.downloadFailed("The download produced no file."))
+                result = .failure(.downloadFailed(String(localized: "The download produced no file.")))
             }
             // The session is only for this download; release its connections and caches once the task is done.
             session.finishTasksAndInvalidate()
@@ -102,7 +107,7 @@ enum UpdateInstaller {
 
             let staged = work.appendingPathComponent("LiteSwitcher.app", isDirectory: true)
             guard run("/usr/bin/ditto", [mountedApp.path, staged.path]) else {
-                throw InstallError.copyFailed("Copying the downloaded app failed.")
+                throw InstallError.copyFailed(String(localized: "Copying the downloaded app failed."))
             }
 
             let script = replacementScript(

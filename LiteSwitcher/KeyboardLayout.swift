@@ -70,7 +70,8 @@ struct KeyboardLayout {
         }
     }
 
-    private static func available() -> [KeyboardLayout] {
+    /// Every enabled, select-capable keyboard layout, in the order the system lists them.
+    static func available() -> [KeyboardLayout] {
         let filter: [String: Any] = [
             kTISPropertyInputSourceCategory as String: kTISCategoryKeyboardInputSource as Any,
             kTISPropertyInputSourceIsSelectCapable as String: true,

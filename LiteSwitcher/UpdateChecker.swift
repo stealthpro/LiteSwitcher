@@ -65,11 +65,11 @@ enum UpdateChecker {
         // Drafts and pre-releases are never offered: `/releases/latest` skips them, and this keeps a direct call honest.
         guard !release.draft, !release.prerelease else { return .upToDate }
         guard let version = AppVersion(release.tagName) else {
-            return .failed("The release tag \(release.tagName) is not a version.")
+            return .failed(String(format: String(localized: "The release tag %@ is not a version."), release.tagName))
         }
         guard version > currentVersion else { return .upToDate }
         guard let asset = release.assets.first(where: { $0.name == assetName }) else {
-            return .failed("Release \(release.tagName) has no \(assetName).")
+            return .failed(String(format: String(localized: "Release %@ has no %@."), release.tagName, assetName))
         }
         return .available(AvailableUpdate(
             version: version,
@@ -102,12 +102,15 @@ enum UpdateChecker {
     /// What to say when GitHub refuses a check for asking too often. The quota is per network address, so a shared
     /// one reaches it through no fault of the user, and the reset time is more use than the status code.
     static func limitingMessage(until reset: Date?, now: Date = Date()) -> String {
-        let message = "GitHub allows 60 update checks an hour from one network address, and this one has used them."
-        guard let reset, reset > now else { return message + " Try again later." }
+        let message = String(localized: "GitHub allows 60 update checks an hour from one network address, and this one has used them.")
+        guard let reset, reset > now else {
+            return message + " " + String(localized: "Try again later.")
+        }
         let formatter = DateFormatter()
         formatter.timeStyle = .short
         formatter.dateStyle = .none
-        return message + " Try again after \(formatter.string(from: reset))."
+        let time = formatter.string(from: reset)
+        return message + " " + String(format: String(localized: "Try again after %@."), time)
     }
 
     static func check(currentVersion: AppVersion, completion: @escaping (UpdateCheckResult) -> Void) {
@@ -130,7 +133,7 @@ enum UpdateChecker {
 
     private static func checkUsingAPI(currentVersion: AppVersion, completion: @escaping (UpdateCheckResult) -> Void) {
         guard let url = URL(string: "https://api.github.com/repos/\(repository)/releases/latest") else {
-            completion(.failed("The GitHub address is not valid."))
+            completion(.failed(String(localized: "The GitHub address is not valid.")))
             return
         }
         var request = URLRequest(url: url)
@@ -151,12 +154,12 @@ enum UpdateChecker {
                         .map { Date(timeIntervalSince1970: $0) }
                     result = .failed(limitingMessage(until: reset))
                 } else {
-                    result = .failed("GitHub answered with status \(status).")
+                    result = .failed(String(format: String(localized: "GitHub answered with status %@."), String(status)))
                 }
             } else if let data, let release = try? JSONDecoder().decode(GitHubRelease.self, from: data) {
                 result = outcome(for: release, currentVersion: currentVersion)
             } else {
-                result = .failed("The release information could not be read.")
+                result = .failed(String(localized: "The release information could not be read."))
             }
             DispatchQueue.main.async { completion(result) }
         }.resume()
@@ -165,7 +168,7 @@ enum UpdateChecker {
     /// Asks the release page for the latest release, which answers with a redirect to its tag.
     private static func checkUsingReleasePage(currentVersion: AppVersion, completion: @escaping (UpdateCheckResult) -> Void) {
         guard let url = URL(string: "https://github.com/\(repository)/releases/latest") else {
-            completion(.failed("The GitHub address is not valid."))
+            completion(.failed(String(localized: "The GitHub address is not valid.")))
             return
         }
         var request = URLRequest(url: url)
@@ -180,7 +183,7 @@ enum UpdateChecker {
             } else if let tag = response?.url?.lastPathComponent, let release = release(tag: tag) {
                 result = outcome(for: release, currentVersion: currentVersion)
             } else {
-                result = .failed("The latest release could not be found.")
+                result = .failed(String(localized: "The latest release could not be found."))
             }
             DispatchQueue.main.async { completion(result) }
         }.resume()

@@ -144,6 +144,15 @@ final class KeyboardMonitor {
         return selectionLikely
     }
 
+    /// Clears the remembered text after focus moves somewhere the event tap cannot see, such as another application,
+    /// another space, or sleep. Work a press started before the move compares `inputGeneration` and is abandoned.
+    func resetContext() {
+        typedWord = ""
+        typedWordIsConverted = false
+        selectionLikely = false
+        inputGeneration += 1
+    }
+
     private func fireHotkey() {
         // Run after the event callback returns, so the tap never waits on the work below.
         DispatchQueue.main.async { [weak self] in

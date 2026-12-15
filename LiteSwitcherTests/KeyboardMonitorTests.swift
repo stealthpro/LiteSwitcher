@@ -507,4 +507,17 @@ final class KeyboardMonitorTests: XCTestCase {
         _ = monitor.handle(.flagsChanged, flagsChanged([.maskControl]))
         XCTAssertEqual(monitor.inputGeneration, start, "releasing the shortcut's modifiers is not new typing")
     }
+
+    func testResettingTheContextForgetsTheWordAndTheSelection() {
+        let monitor = monitor()
+        type("ghbdtn ", into: monitor)
+        _ = monitor.handle(.leftMouseDragged, drag())
+        let generation = monitor.inputGeneration
+
+        monitor.resetContext()
+
+        XCTAssertEqual(monitor.typedWord, "")
+        XCTAssertFalse(monitor.takeSelectionLikely())
+        XCTAssertEqual(monitor.inputGeneration, generation + 1, "a press in flight belongs to the old context")
+    }
 }

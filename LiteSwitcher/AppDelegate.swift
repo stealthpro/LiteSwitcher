@@ -12,12 +12,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var subscriptions = Set<AnyCancellable>()
     private var permissionTimer: Timer?
     private var instanceLock: AppInstanceLock?
+    private let permission = AccessibilityMonitor()
+    private var permissionWarningItem: NSMenuItem?
+    private var permissionWarningSeparator: NSMenuItem?
+    private var hotkeyWarningItem: NSMenuItem?
+    private var hotkeyWarningSeparator: NSMenuItem?
     /// Converters by the ordered pair of layouts they work between, so the same pair is not translated again.
     private var converters: [LayoutPair: LayoutConverter] = [:]
     /// True while a press is reading the selection or the field's text, so a second press can't convert stale text.
     private var isConverting = false
+    private let isSelfTest = ProcessInfo.processInfo.arguments.contains("--self-test")
+    private var selfTestController: SelfTestController?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if isSelfTest {
+            startSelfTest()
+            return
+        }
         guard acquireInstanceLock() else { return }
         settings.$hotkey
             .sink { [weak self] in self?.monitor.hotkey = $0 }
@@ -31,10 +42,61 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             .store(in: &subscriptions)
         monitor.onHotkey = { [weak self] in self?.switchLayout() }
+        // A trackpad app switch, Stage Manager, another space or sleep can move focus without an event the tap sees.
+        // The remembered word belongs to the old context; convert nothing from it in the new one.
+        let workspaceNotifications = NSWorkspace.shared.notificationCenter
+        workspaceNotifications.publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .merge(with: workspaceNotifications.publisher(for: NSWorkspace.activeSpaceDidChangeNotification))
+            .merge(with: workspaceNotifications.publisher(for: NSWorkspace.willSleepNotification))
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] _ in self?.monitor.resetContext() }
+            .store(in: &subscriptions)
 
         setUpStatusItem()
+        settings.$hotkeyNotice
+            .sink { [weak self] notice in
+                guard let self else { return }
+                var wasReset = false
+                if case .reset = notice { wasReset = true }
+                self.hotkeyWarningItem?.isHidden = !wasReset
+                self.hotkeyWarningSeparator?.isHidden = !wasReset
+            }
+            .store(in: &subscriptions)
+        startPermissionMonitoring()
         startMonitoring()
         startCheckingForUpdates()
+    }
+
+    /// Runs the integration test from `--self-test`, using this app's Accessibility permission and event tap.
+    private func startSelfTest() {
+        let otherCopies = Bundle.main.bundleIdentifier.map { identifier in
+            NSRunningApplication.runningApplications(withBundleIdentifier: identifier)
+                .filter { $0.processIdentifier != ProcessInfo.processInfo.processIdentifier && !$0.isTerminated }
+        } ?? []
+        guard otherCopies.isEmpty else {
+            SelfTestController.failBeforeRunning("Quit every other copy of LiteSwitcher before running the self-test.")
+        }
+
+        if let directory = AppInstanceLock.defaultDirectory() {
+            switch AppInstanceLock.acquire(in: directory) {
+            case .acquired(let lock):
+                instanceLock = lock
+            case .heldByAnotherInstance:
+                SelfTestController.failBeforeRunning("Quit the running copy of LiteSwitcher before running the self-test.")
+            case .failed:
+                break
+            }
+        }
+        guard AXIsProcessTrusted() else {
+            SelfTestController.failBeforeRunning("Grant Accessibility to LiteSwitcher in System Settings, then run the self-test again.")
+        }
+        guard monitor.start() else {
+            SelfTestController.failBeforeRunning("The event tap could not be created. Check the Accessibility permission and run the self-test again.")
+        }
+        monitor.onHotkey = { [weak self] in self?.switchLayout() }
+        let controller = SelfTestController(monitor: monitor)
+        selfTestController = controller
+        controller.start()
     }
 
     /// If another copy is already running, this one has nothing to add: it would only install a second event tap and
@@ -53,9 +115,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    /// Keeps the menu warning and the relaunch wait in step with the Accessibility permission.
+    private func startPermissionMonitoring() {
+        permission.$isGranted
+            .sink { [weak self] granted in
+                guard let self else { return }
+                self.permissionWarningItem?.isHidden = granted
+                self.permissionWarningSeparator?.isHidden = granted
+                if !granted {
+                    self.relaunchWhenTrusted()
+                }
+            }
+            .store(in: &subscriptions)
+        permission.start()
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
         updateTimer?.invalidate()
         permissionTimer?.invalidate()
+        permission.stop()
     }
 
     /// A daily check, so a released fix arrives without the user downloading the disk image again. The first check is
@@ -313,7 +391,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // No system prompt here: showPermissionAlert explains the step and opens the same settings pane.
         let trusted = AXIsProcessTrusted()
         if !monitor.start() || !trusted {
-            if !trusted { relaunchWhenTrusted() }
             showPermissionAlert()
         }
     }
@@ -321,10 +398,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// macOS applies an Accessibility grant only to processes started after it, so this one can't use the event tap.
     /// Watch for the grant, then restart the app.
     private func relaunchWhenTrusted() {
+        guard permissionTimer == nil else { return }
         let timer = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard AXIsProcessTrusted() else { return }
                 timer.invalidate()
+                self?.permissionTimer = nil
                 self?.relaunch()
             }
         }
@@ -346,13 +425,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func showPermissionAlert() {
         let alert = NSAlert()
-        alert.messageText = "LiteSwitcher needs permissions"
-        alert.informativeText = "Turn LiteSwitcher on under Accessibility in System Settings → Privacy & Security. If it is not in the list, add it with +. The app restarts by itself once it is allowed."
-        alert.addButton(withTitle: "Open System Settings")
-        alert.addButton(withTitle: "Later")
-        if alert.runModal() == .alertFirstButtonReturn,
-           let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
-            NSWorkspace.shared.open(url)
+        alert.messageText = String(localized: "LiteSwitcher needs permissions")
+        alert.informativeText = String(
+            localized: "Turn LiteSwitcher on under Accessibility in System Settings → Privacy & Security. If it is not in the list, add it with +. The app restarts by itself once it is allowed."
+        )
+        alert.addButton(withTitle: String(localized: "Open System Settings"))
+        alert.addButton(withTitle: String(localized: "Later"))
+        if alert.runModal() == .alertFirstButtonReturn {
+            AccessibilitySettings.open()
         }
     }
 
@@ -361,14 +441,54 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         item.button?.image = NSImage(systemSymbolName: "keyboard", accessibilityDescription: "LiteSwitcher")
 
         let menu = NSMenu()
+        let permissionWarning = NSMenuItem(
+            title: String(localized: "Accessibility Permission Needed…"),
+            action: #selector(openAccessibilitySettings),
+            keyEquivalent: ""
+        )
+        permissionWarning.target = self
+        permissionWarning.isHidden = permission.isGranted
+        let warningSeparator = NSMenuItem.separator()
+        warningSeparator.isHidden = permission.isGranted
+        menu.addItem(permissionWarning)
+        menu.addItem(warningSeparator)
+        permissionWarningItem = permissionWarning
+        permissionWarningSeparator = warningSeparator
+
+        let hotkeyWarning = NSMenuItem(
+            title: String(localized: "Shortcut Was Reset…"),
+            action: #selector(showSettings),
+            keyEquivalent: ""
+        )
+        hotkeyWarning.target = self
+        hotkeyWarning.isHidden = true
+        let hotkeyWarningSeparatorItem = NSMenuItem.separator()
+        hotkeyWarningSeparatorItem.isHidden = true
+        menu.addItem(hotkeyWarning)
+        menu.addItem(hotkeyWarningSeparatorItem)
+        hotkeyWarningItem = hotkeyWarning
+        hotkeyWarningSeparator = hotkeyWarningSeparatorItem
+
         let versionItem = NSMenuItem(title: "LiteSwitcher \(versionText)", action: nil, keyEquivalent: "")
         versionItem.isEnabled = false
         menu.addItem(versionItem)
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "").target = self
-        menu.addItem(withTitle: "Settings…", action: #selector(showSettings), keyEquivalent: ",").target = self
+        menu.addItem(
+            withTitle: String(localized: "Check for Updates…"),
+            action: #selector(checkForUpdates),
+            keyEquivalent: ""
+        ).target = self
+        menu.addItem(
+            withTitle: String(localized: "Settings…"),
+            action: #selector(showSettings),
+            keyEquivalent: ","
+        ).target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit LiteSwitcher", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(
+            withTitle: String(localized: "Quit LiteSwitcher"),
+            action: #selector(NSApplication.terminate(_:)),
+            keyEquivalent: "q"
+        )
         item.menu = menu
         statusItem = item
     }
@@ -381,9 +501,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         updates.checkForUpdates(userInitiated: true)
     }
 
+    @objc private func openAccessibilitySettings() {
+        AccessibilitySettings.open()
+    }
+
     @objc private func showSettings() {
         if settingsWindow == nil {
-            let hostingView = NSHostingView(rootView: SettingsView(settings: settings, updates: updates))
+            let hostingView = NSHostingView(
+                rootView: SettingsView(settings: settings, updates: updates, permission: permission)
+            )
             let window = NSWindow(
                 contentRect: NSRect(x: 0, y: 0, width: 440, height: 300),
                 styleMask: [.titled, .closable],

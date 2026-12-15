@@ -3,6 +3,12 @@ import Carbon.HIToolbox
 import Combine
 import ServiceManagement
 
+/// A shortcut change Settings should explain: a recording that was refused, or a saved shortcut that was reset.
+enum HotkeyNotice: Equatable {
+    case rejected(Hotkey, HotkeyConflict)
+    case reset(Hotkey, HotkeyConflict)
+}
+
 /// Saved preferences, plus the state of the shortcut recorder in Settings.
 @MainActor
 final class AppSettings: ObservableObject {
@@ -10,12 +16,14 @@ final class AppSettings: ObservableObject {
     private static let clipboardSelectionKey = "readSelectionViaClipboard"
     private static let automaticUpdatesKey = "automaticallyChecksForUpdates"
     private static let lastUpdateCheckKey = "lastUpdateCheck"
+    private static let debugLogKey = "debugLog"
 
     @Published var hotkey: Hotkey {
         didSet {
             if let data = try? JSONEncoder().encode(hotkey) {
                 defaults.set(data, forKey: Self.hotkeyKey)
             }
+            hotkeyNotice = nil
         }
     }
     /// Whether a selection that Accessibility can't report may be read with ⌘C. On by default: without it, selections
@@ -31,7 +39,14 @@ final class AppSettings: ObservableObject {
             defaults.set(automaticallyChecksForUpdates, forKey: Self.automaticUpdatesKey)
         }
     }
+    /// Whether the app writes the steps of a conversion to the log. Off by default; the log can contain typed text.
+    @Published var debugLogging: Bool {
+        didSet {
+            defaults.set(debugLogging, forKey: Self.debugLogKey)
+        }
+    }
     @Published private(set) var isRecordingHotkey = false
+    @Published private(set) var hotkeyNotice: HotkeyNotice?
 
     /// When the last update check ran, so the daily check survives a relaunch. Not `@Published`: nothing displays it.
     var lastUpdateCheck: Date? {
@@ -52,18 +67,27 @@ final class AppSettings: ObservableObject {
     /// `defaults` is a parameter so tests can use a throwaway suite instead of the user's preferences.
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        var loadedHotkey = Hotkey.defaultShortcut
+        var notice: HotkeyNotice?
         if let data = defaults.data(forKey: Self.hotkeyKey),
            let saved = try? JSONDecoder().decode(Hotkey.self, from: data) {
-            hotkey = saved
-        } else {
-            hotkey = .defaultShortcut
+            if let conflict = saved.conflict {
+                notice = .reset(saved, conflict)
+                defaults.removeObject(forKey: Self.hotkeyKey)
+            } else {
+                loadedHotkey = saved
+            }
         }
+        hotkey = loadedHotkey
+        hotkeyNotice = notice
         readSelectionViaClipboard = defaults.object(forKey: Self.clipboardSelectionKey) as? Bool ?? true
         automaticallyChecksForUpdates = defaults.object(forKey: Self.automaticUpdatesKey) as? Bool ?? true
+        debugLogging = defaults.bool(forKey: Self.debugLogKey)
     }
 
     func beginRecordingHotkey() {
         guard recordingMonitor == nil else { return }
+        hotkeyNotice = nil
         isRecordingHotkey = true
         recordingMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .flagsChanged]) { [weak self] event in
             guard let self else { return event }
@@ -95,11 +119,19 @@ final class AppSettings: ObservableObject {
                 return nil
             }
             let letter = event.charactersIgnoringModifiers?.uppercased() ?? ""
-            hotkey = Hotkey(
+            let candidate = Hotkey(
                 keyCode: event.keyCode,
-                keyName: letter.isEmpty ? "Key \(event.keyCode)" : letter,
+                keyName: letter.isEmpty
+                    ? String(format: String(localized: "Key %@"), String(event.keyCode))
+                    : letter,
                 modifiers: modifiers.rawValue
             )
+            if let conflict = candidate.conflict {
+                hotkeyNotice = .rejected(candidate, conflict)
+                NSSound.beep()
+                return nil
+            }
+            hotkey = candidate
             cancelRecordingHotkey()
             return nil
         }
@@ -108,8 +140,14 @@ final class AppSettings: ObservableObject {
         // The event carries the whole held set, so it replaces the previous one: only modifiers held together count.
         if modifiers.isEmpty {
             if heldModifiers.rawValue.nonzeroBitCount >= 2 {
-                hotkey = Hotkey(keyCode: nil, keyName: nil, modifiers: heldModifiers.rawValue)
-                cancelRecordingHotkey()
+                let candidate = Hotkey(keyCode: nil, keyName: nil, modifiers: heldModifiers.rawValue)
+                if let conflict = candidate.conflict {
+                    hotkeyNotice = .rejected(candidate, conflict)
+                    NSSound.beep()
+                } else {
+                    hotkey = candidate
+                    cancelRecordingHotkey()
+                }
             }
             heldModifiers = []
         } else {

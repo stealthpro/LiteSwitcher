@@ -30,9 +30,10 @@ final class UpdateController: ObservableObject {
     var statusText: String? {
         switch status {
         case .idle: return nil
-        case .checking: return "Checking…"
-        case .downloading(let version): return "Downloading \(version)…"
-        case .upToDate: return "Up to date"
+        case .checking: return String(localized: "Checking…")
+        case .downloading(let version):
+            return String(format: String(localized: "Downloading %@…"), version.description)
+        case .upToDate: return String(localized: "Up to date")
         case .failed(let message): return message
         }
     }
@@ -47,7 +48,7 @@ final class UpdateController: ObservableObject {
     func checkForUpdates(userInitiated: Bool) {
         guard !isBusy else { return }
         guard let current = UpdateChecker.currentVersion() else {
-            if userInitiated { showAlert("LiteSwitcher's own version could not be read.") }
+            if userInitiated { showAlert(String(localized: "LiteSwitcher's own version could not be read.")) }
             return
         }
         status = .checking
@@ -62,7 +63,10 @@ final class UpdateController: ObservableObject {
             case .upToDate:
                 self.status = .upToDate
                 if userInitiated {
-                    self.showAlert("LiteSwitcher \(current) is up to date.")
+                    self.showAlert(String(
+                        format: String(localized: "LiteSwitcher %@ is up to date."),
+                        current.description
+                    ))
                 }
             case .failed(let message):
                 self.status = .failed(message)
@@ -74,11 +78,14 @@ final class UpdateController: ObservableObject {
     private func offer(_ update: AvailableUpdate) {
         NSApp.activate()
         let alert = NSAlert()
-        alert.messageText = "LiteSwitcher \(update.version) is available"
-        alert.informativeText = "It installs in place and keeps your settings."
-        alert.addButton(withTitle: "Download and Install")
-        alert.addButton(withTitle: "Later")
-        alert.addButton(withTitle: "Release Notes")
+        alert.messageText = String(
+            format: String(localized: "LiteSwitcher %@ is available"),
+            update.version.description
+        )
+        alert.informativeText = String(localized: "It installs in place and keeps your settings.")
+        alert.addButton(withTitle: String(localized: "Download and Install"))
+        alert.addButton(withTitle: String(localized: "Later"))
+        alert.addButton(withTitle: String(localized: "Release Notes"))
         switch alert.runModal() {
         case .alertFirstButtonReturn:
             install(update)
@@ -111,7 +118,7 @@ final class UpdateController: ObservableObject {
         NSApp.activate()
         let alert = NSAlert()
         alert.messageText = message
-        alert.addButton(withTitle: "OK")
+        alert.addButton(withTitle: String(localized: "OK"))
         alert.runModal()
     }
 }

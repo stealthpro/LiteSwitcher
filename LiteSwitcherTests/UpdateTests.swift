@@ -165,10 +165,15 @@ final class UpdateTests: XCTestCase {
 
     func testTheRefusalOfAQuotaSaysWhenToTryAgain() {
         let now = Date(timeIntervalSince1970: 1_700_000_000)
-        let withReset = UpdateChecker.limitingMessage(until: now.addingTimeInterval(600), now: now)
-        XCTAssertTrue(withReset.contains("Try again after"), withReset)
+        let reset = now.addingTimeInterval(600)
+        let withReset = UpdateChecker.limitingMessage(until: reset, now: now)
         let withoutReset = UpdateChecker.limitingMessage(until: nil, now: now)
-        XCTAssertTrue(withoutReset.hasSuffix("Try again later."), withoutReset)
+        let formatter = DateFormatter()
+        formatter.timeStyle = .short
+        formatter.dateStyle = .none
+        XCTAssertTrue(withReset.contains(formatter.string(from: reset)), withReset)
+        XCTAssertTrue(withoutReset.hasSuffix(String(localized: "Try again later.")), withoutReset)
+        XCTAssertNotEqual(withReset, withoutReset)
     }
 
     // MARK: - Installing

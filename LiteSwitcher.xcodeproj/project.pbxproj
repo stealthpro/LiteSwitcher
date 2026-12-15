@@ -18,6 +18,7 @@
 				AppDelegate.swift,
 				Assets.xcassets,
 				main.swift,
+				SelfTest.swift,
 				SettingsView.swift,
 			);
 			target = 000000000000000200000000 /* LiteSwitcherTests */;
@@ -136,6 +137,7 @@
 			knownRegions = (
 				en,
 				Base,
+				ru,
 			);
 			mainGroup = 000000000000000000000001;
 			minimizedProjectReferenceProxies = 1;

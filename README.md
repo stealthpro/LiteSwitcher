@@ -9,9 +9,11 @@ It never switches layouts or rewrites text on its own. You press the shortcut wh
 - **Convert a selection.** Select text and press the shortcut. The text is converted and the selection is cleared. Each word is converted to the other layout, so mixed-language text converts in both directions. Apps that keep the selected text to themselves (Zed, Chromium-based editors such as DeepSeek Harness) are handled by copying the selection with ⌘C and putting your clipboard back.
 - **Convert typed text.** With no selection, the shortcut converts the text you typed since your last click, Enter, Tab, Escape, navigation key, or shortcut. The result is remembered, so pressing the shortcut again converts it back.
 - **Switch layout.** After each conversion, the app selects the other keyboard layout.
-- **Customizable shortcut.** The default is ⌃⌘ (Control + Command). You can record a different shortcut in Settings, including modifier-only shortcuts.
+- **Customizable shortcut.** The default is ⌃⌘ (Control + Command). You can record a different shortcut in Settings, including modifier-only shortcuts. The recorder refuses combinations that would intercept normal typing or standard menu commands.
+- **Diagnostics.** Settings shows whether Accessibility is granted, offers to open System Settings, and can write a debug log that you can show or copy into a bug report.
 - **Start on login.** Optional, set in Settings.
 - **Updates without reinstalling.** The app checks its GitHub releases once a day (a menu item checks on demand). When a newer version exists, it downloads the disk image, replaces itself and reopens. Settings has the switch for automatic checks.
+- **English and Russian interface**, following the system language.
 
 Conversion maps the keys of one layout to the keys of the next layout in your enabled input sources. Digits, punctuation that is the same on both layouts, emoji, and Option-key symbols pass through unchanged.
 
@@ -58,9 +60,19 @@ xcodebuild test -project LiteSwitcher.xcodeproj -scheme LiteSwitcher \
   -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO
 ```
 
-The tests need no Accessibility permission and never launch the app: the test bundle compiles the conversion logic directly.
+The unit tests need no Accessibility permission and never launch the app: the test bundle compiles the conversion logic directly.
 
 The DMG opens into a styled Finder window (big icons, the app on the left, Applications on the right, and an arrow between them over a custom background). That layout is produced by `dmgbuild` — install it once with `pip3 install dmgbuild`. Without it, `make-dmg.sh` still works but falls back to a plain window. The background artwork lives in `dmg/` (`background.png` and `background@2x.png`) and can be regenerated with `python3 dmg/make-background.py`, which needs Pillow (`pip3 install pillow`).
+
+## Live self-test
+
+For an end-to-end check of the typing path, quit every running copy of LiteSwitcher and run the self-test:
+
+```sh
+"/Applications/LiteSwitcher.app/Contents/MacOS/LiteSwitcher" --self-test
+```
+
+It needs Accessibility permission, the ABC keyboard layout and at least one more enabled layout. It opens a test window, types `ghbdtn`, presses a temporary shortcut, checks that the word and the following keystrokes use the target layout, and then checks a selection conversion. It restores the original layout and exits with status 0 on success. The report is printed and written to `~/Library/Logs/LiteSwitcher-selftest.log`. If the test window does not come to the front, click it.
 
 ## Granting Accessibility permission
 
@@ -96,12 +108,21 @@ The menu bar item shows the app's menu with its version, Check for Updates…, S
 
 Settings has a **Convert selections in apps that don't report them** switch, on by default. Those apps are read with ⌘C and your clipboard is restored. In an editor that copies the current line when nothing is selected, a press with a bare cursor converts that line, so the switch is there if you would rather it did nothing at all.
 
+Settings also shows whether Accessibility is granted and can open System Settings. Its **Diagnostics** section has a switch for the debug log, a button to show the log and one to copy a report (app version, macOS version, permission and the end of the log) for a bug report. The log is off by default and can contain typed text.
+
+The shortcut recorder refuses three kinds of key combination: one that would type characters with Option, a Command-only combination used by standard menus, or a combination macOS itself uses, such as ⌃Space or ⌘⌥Esc. A saved shortcut of that kind from an earlier version is reset to ⌃⌘ with a note in Settings and the menu.
+
+The interface is available in English and Russian and follows the system language. macOS can choose it per app in **System Settings → General → Language & Region → Applications**.
+
 ## Project layout
 
 | File | Purpose |
 | --- | --- |
-| `LiteSwitcher/AppDelegate.swift` | Menu bar item, permission alert, and conversion flow |
+| `LiteSwitcher/AppDelegate.swift` | Menu bar item, warnings, permission alert, conversion flow, and the self-test entry |
 | `LiteSwitcher/AppInstanceLock.swift` | Keeps a second copy of the app from running |
+| `LiteSwitcher/AccessibilityMonitor.swift` | Watches the Accessibility permission and opens its settings pane |
+| `LiteSwitcher/Diagnostics.swift` | Builds the report copied from Settings |
+| `LiteSwitcher/SelfTest.swift` | The live test run with `--self-test` |
 | `LiteSwitcher/main.swift` | Entry point; creates the app delegate |
 | `LiteSwitcher/KeyboardMonitor.swift` | Event tap, shortcut matching, and the typing buffer |
 | `LiteSwitcher/KeyboardLayout.swift` | Reads layouts through Text Input Sources and builds the converter |
@@ -112,10 +133,11 @@ Settings has a **Convert selections in apps that don't report them** switch, on 
 | `LiteSwitcher/UpdateInstaller.swift` | Downloads, verifies, swaps and reopens the app |
 | `LiteSwitcher/UpdateController.swift` | Daily check, update alert, and Settings status |
 | `LiteSwitcher/AppVersion.swift` | Version parsing and comparison |
-| `LiteSwitcher/Hotkey.swift` | Shortcut model |
+| `LiteSwitcher/Hotkey.swift` | Shortcut model and the rules for unsafe global shortcuts |
 | `LiteSwitcher/AppSettings.swift` | Saved preferences, shortcut recording, and launch-at-login |
-| `LiteSwitcher/SettingsView.swift` | Settings window, with the version and a Quit button |
-| `LiteSwitcherTests/` | Unit tests for the converter, the typing buffer, selection reading, updates, shortcuts and settings |
+| `LiteSwitcher/SettingsView.swift` | Settings window, diagnostics, version, and Quit |
+| `LiteSwitcher/Localizable.xcstrings` | English and Russian interface strings |
+| `LiteSwitcherTests/` | Unit tests for the converter, buffer, selection, updates, shortcuts, settings, diagnostics and localization |
 | `make-dmg.sh` | Release build, signing with the local identity, and DMG packaging |
 | `tools/make-signing-identity.sh` | Creates the local signing certificate used to keep Accessibility across updates |
 | `dmg/settings.py` | dmgbuild window layout for the installer |

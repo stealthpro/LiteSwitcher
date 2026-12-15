@@ -1,25 +1,11 @@
 # Roadmap
 
 Planned work and ideas for LiteSwitcher, in rough priority order. Nothing here is a commitment; an item can move,
-change shape, or be dropped. Completed work lives in the git history.
+change shape, or be dropped. Completed work is listed under Done; details live in the git history.
 
 ## Next
 
-- **Reset the typing buffer when the active application or window changes.** A click and most shortcuts already
-  clear it, but switching apps through a trackpad gesture, Stage Manager, or another path that never reaches the
-  event tap can leave the previous application's word in the buffer. Clear the buffer and the selection gesture
-  when activation or focus changes.
-- **Diagnostics in Settings.** Show whether Accessibility is granted and offer to open the settings pane; add a
-  debug-log switch, buttons to reveal and copy the log, and a warning in the menu or Settings when permission is
-  revoked while the app is running.
-- **Reject or warn about dangerous shortcuts when recording.** A shortcut such as ⌘C, ⌘V, ⌘X, ⌘Z, or ⌘Q would be
-  swallowed in every application. Refuse or require confirmation for those, both while recording and when a saved
-  shortcut is loaded.
-- **Localize the interface.** English and Russian first, with user-facing strings kept apart from the views so
-  another language can be added later.
-- **Integration tests with a real text field.** A test mode or small fixture that types text, presses the shortcut,
-  and checks the text and the selected input source, exercising the event tap, Accessibility reads, and event
-  injection together.
+Nothing chosen yet; pick from Later after the current build has been checked.
 
 ## Later
 
@@ -45,3 +31,11 @@ change shape, or be dropped. Completed work lives in the git history.
 - **Update and distribution polish.** A Skip This Version choice, optional automatic installation, release notes
   shown in the app, a Developer ID and notarization for a clean first launch on other Macs, and possibly Sparkle or
   Homebrew Cask.
+
+## Done
+
+- Reset the typing buffer on application, space and sleep changes.
+- Diagnostics in Settings: Accessibility status, debug-log switch, reveal and copy.
+- Guard against unsafe global shortcuts, with notices for refused recordings and reset saved shortcuts.
+- English and Russian interface localization.
+- A live `--self-test` exercising the event tap, field reads, input injection and selection conversion.
