@@ -106,7 +106,7 @@ Grant Accessibility once to a build signed that way, and later updates keep the 
 
 The menu bar item shows the app's menu with its version, Check for Updates…, Settings and Quit. LiteSwitcher has no Dock icon and no window. The Settings window also shows the app version and has its own Quit button.
 
-Settings has a **Convert selections in apps that don't report them** switch, on by default. Those apps are read with ⌘C and your clipboard is restored. In an editor that copies the current line when nothing is selected, a press with a bare cursor converts that line, so the switch is there if you would rather it did nothing at all.
+Settings has a **Convert selections in apps that don't report them** switch, on by default. Those apps are read with ⌘C and your clipboard is restored. The ⌘C fallback only runs after a gesture that likely selected something — a drag, a double or triple click, Shift-click, Shift or ⌘⇧ with a caret key, or Select All — because in an editor ⌘C with a bare cursor copies the current line. If a read finds nothing, the gesture is kept for a retry. The switch is there if you would rather the fallback never ran.
 
 Settings also shows whether Accessibility is granted and can open System Settings. Its **Diagnostics** section has a switch for the debug log, a button to show the log and one to copy a report (app version, macOS version, permission and the end of the log) for a bug report. The log is off by default and can contain typed text.
 

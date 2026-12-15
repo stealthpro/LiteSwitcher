@@ -83,6 +83,15 @@ final class SelectionReaderTests: XCTestCase {
         XCTAssertTrue(pasteboard.restored.isEmpty, "an unchanged clipboard must not be rewritten")
     }
 
+    func testTheOutcomeReportsACopyThatNeverChangedTheClipboard() {
+        let pasteboard = Pasteboard()
+        let outcome = ClipboardSelection.outcome(probe(pasteboard, string: "stale", writes: false))
+        XCTAssertNil(outcome.text)
+        XCTAssertFalse(outcome.changed)
+        XCTAssertEqual(outcome.polls, 3)
+        XCTAssertTrue(pasteboard.restored.isEmpty)
+    }
+
     func testANonTextCopyIsPutBackToo() {
         let pasteboard = Pasteboard()
         let result = ClipboardSelection.read(probe(pasteboard, string: nil))

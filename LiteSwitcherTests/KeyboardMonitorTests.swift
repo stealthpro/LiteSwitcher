@@ -448,6 +448,15 @@ final class KeyboardMonitorTests: XCTestCase {
         XCTAssertFalse(monitor.takeSelectionLikely(), "a second press must not reuse the same gesture")
     }
 
+    func testAFailedReadCanRestoreTheGesture() {
+        let monitor = monitor()
+        _ = monitor.handle(.leftMouseDragged, drag())
+        XCTAssertTrue(monitor.takeSelectionLikely())
+        monitor.restoreSelectionLikely()
+        XCTAssertTrue(monitor.takeSelectionLikely(), "a retry may use the clipboard fallback again")
+        XCTAssertFalse(monitor.takeSelectionLikely(), "the restored gesture is still used once")
+    }
+
     func testAPlainClickDoesNotCountAsASelection() {
         let monitor = monitor()
         _ = monitor.handle(.leftMouseDragged, drag())
@@ -488,11 +497,28 @@ final class KeyboardMonitorTests: XCTestCase {
     }
 
     func testShiftWithACaretKeyExtendsTheSelection() {
-        for key in [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow, kVK_Home, kVK_End] {
+        for key in [
+            kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow,
+            kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown,
+        ] {
             let monitor = monitor()
             _ = monitor.handle(.leftMouseDown, mouseDown())
             _ = monitor.handle(.keyDown, caretKey(key, shift: true))
             XCTAssertTrue(monitor.takeSelectionLikely(), "Shift with key \(key) selects")
+        }
+    }
+
+    func testCommandShiftWithACaretKeyExtendsTheSelection() {
+        for key in [
+            kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow,
+            kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown,
+        ] {
+            let monitor = monitor()
+            _ = monitor.handle(.leftMouseDown, mouseDown())
+            let event = keyDown(UInt16(key), flags: [.maskCommand, .maskShift])
+            _ = monitor.handle(.keyDown, event)
+            XCTAssertTrue(monitor.takeSelectionLikely(), "Command+Shift with key \(key) selects")
+            XCTAssertEqual(monitor.typedWord, "")
         }
     }
 

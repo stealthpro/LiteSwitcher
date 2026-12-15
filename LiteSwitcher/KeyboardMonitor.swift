@@ -88,7 +88,13 @@ final class KeyboardMonitor {
             trackTyping(keyCode: keyCode, modifiers: modifiers, event: event)
 
         case .flagsChanged:
-            if hotkey.keyCode == nil, updateModifierCombo(NSEvent.ModifierFlags(cgFlags: event.flags)) {
+            let held = NSEvent.ModifierFlags(cgFlags: event.flags)
+            if hotkey.keyCode == nil, !held.isDisjoint(with: hotkey.flags) || modifierComboHeld {
+                diagnosticLog {
+                    "flags held=\(held.rawValue) target=\(hotkey.flags.rawValue) comboHeld=\(modifierComboHeld)"
+                }
+            }
+            if hotkey.keyCode == nil, updateModifierCombo(held) {
                 fireHotkey()
             }
 
@@ -165,10 +171,17 @@ final class KeyboardMonitor {
         typedWordIsConverted = true
     }
 
-    /// Whether the last gesture probably selected text. Reading it clears the flag, so one gesture justifies one press.
+    /// Whether the last gesture probably selected text. Reading it clears the flag, so one gesture justifies one press;
+    /// a read that finds nothing can put it back so a retry may use the clipboard fallback.
     func takeSelectionLikely() -> Bool {
         defer { selectionLikely = false }
         return selectionLikely
+    }
+
+    /// Puts the selection gesture back after a read found nothing. The caller checks that no input has arrived since
+    /// the press; the next click or key clears the flag as usual.
+    func restoreSelectionLikely() {
+        selectionLikely = true
     }
 
     /// Clears the remembered text after focus moves somewhere the event tap cannot see, such as another application,
@@ -203,6 +216,13 @@ final class KeyboardMonitor {
         }
         // Select All is the one shortcut that creates a selection instead of ending one.
         if modifiers.contains(.command), Int(keyCode) == kVK_ANSI_A {
+            typedWord = ""
+            selectionLikely = true
+            return
+        }
+        // Command+Shift with a caret key selects to a line or document boundary, just as Shift with one extends a
+        // selection. Treating it as a shortcut would throw away the one gesture that lets the fallback copy.
+        if modifiers.contains(.command), modifiers.contains(.shift), Self.caretKeyCodes.contains(Int(keyCode)) {
             typedWord = ""
             selectionLikely = true
             return
@@ -243,6 +263,11 @@ final class KeyboardMonitor {
             }
         }
     }
+
+    private static let caretKeyCodes: Set<Int> = [
+        kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow,
+        kVK_Home, kVK_End, kVK_PageUp, kVK_PageDown,
+    ]
 }
 
 private extension CGEvent {

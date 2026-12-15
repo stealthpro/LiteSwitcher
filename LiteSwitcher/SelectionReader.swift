@@ -14,30 +14,75 @@ enum SelectionReader {
     /// conversion: with the tap on the main thread, a blocking read there would freeze keyboard input system-wide.
     private nonisolated static let messagingTimeout: Float = 1
 
-    /// Reads the selection, calling back on the main thread with nil when there is none.
+    /// What the read did, with enough detail for the debug log when it comes up empty.
+    nonisolated struct ReadResult: Sendable {
+        enum Source: String, Sendable {
+            case accessibility
+            case clipboard
+            case none
+        }
+
+        let text: String?
+        let source: Source
+        let app: String
+        let accessibilityDetail: String
+        let clipboardFallbackAllowed: Bool
+        let clipboard: ClipboardSelection.Outcome?
+        let accessibilityDuration: TimeInterval
+        let clipboardDuration: TimeInterval?
+    }
+
+    /// Reads the selection, calling back on the main thread with nil text when there is none.
     /// `usingClipboardFallback` is false unless the caller knows a selection is likely, because the clipboard path
     /// presses ⌘C and some editors copy the current line when nothing is selected.
-    static func read(usingClipboardFallback: Bool, completion: @escaping @MainActor (String?) -> Void) {
-        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+    static func read(usingClipboardFallback: Bool, completion: @escaping @MainActor (ReadResult) -> Void) {
+        let application = NSWorkspace.shared.frontmostApplication
+        let pid = application?.processIdentifier
+        let app = application.map { app in
+            "\(app.bundleIdentifier ?? "?") (\(app.localizedName ?? "?"))"
+        } ?? "none"
         DispatchQueue.global(qos: .userInitiated).async {
-            var text = selection(fromApplication: pid)
+            let accessibilityStarted = Date()
+            let accessibility = accessibilitySelection(fromApplication: pid)
+            let accessibilityDuration = Date().timeIntervalSince(accessibilityStarted)
+            var text = accessibility.text
+            var source: ReadResult.Source = text == nil ? .none : .accessibility
+            var clipboard: ClipboardSelection.Outcome?
+            var clipboardDuration: TimeInterval?
             if text == nil, usingClipboardFallback {
-                text = ClipboardSelection.read()
+                let started = Date()
+                let outcome = ClipboardSelection.readOutcome()
+                clipboardDuration = Date().timeIntervalSince(started)
+                clipboard = outcome
+                text = outcome.text
+                if text != nil { source = .clipboard }
             }
-            let result = text
+            let result = ReadResult(
+                text: text,
+                source: source,
+                app: app,
+                accessibilityDetail: accessibility.detail,
+                clipboardFallbackAllowed: usingClipboardFallback,
+                clipboard: clipboard,
+                accessibilityDuration: accessibilityDuration,
+                clipboardDuration: clipboardDuration
+            )
             DispatchQueue.main.async {
                 MainActor.assumeIsolated { completion(result) }
             }
         }
     }
 
-    /// The selected text, asked through Accessibility only.
-    private nonisolated static func selection(fromApplication pid: pid_t?) -> String? {
-        guard let element = focusedElement(fromApplication: pid, timeout: messagingTimeout) else { return nil }
-        if let text = selectedText(of: element), !text.isEmpty {
-            return text
+    /// The selected text, asked through Accessibility only, and a short description of where it stopped.
+    private nonisolated static func accessibilitySelection(fromApplication pid: pid_t?) -> (text: String?, detail: String) {
+        guard let element = focusedElement(fromApplication: pid, timeout: messagingTimeout) else {
+            return (nil, "no focused element")
         }
-        return selectedTextFromRange(of: element)
+        let quick = selectedText(of: element)
+        if let quick, !quick.isEmpty { return (quick, "selected text") }
+        let range = selectedTextFromRange(of: element)
+        let prefix = quick == nil ? "" : "empty selected text; "
+        return (range.text, prefix + range.detail)
     }
 
     /// The focused control of the frontmost app, or of the app with `pid`. Shared with `TypedTextReader`, which needs
@@ -79,13 +124,14 @@ enum SelectionReader {
 
     /// Some apps report where the selection is but not its text, or only report the whole text; both cases can be
     /// answered from the range.
-    private nonisolated static func selectedTextFromRange(of element: AXUIElement) -> String? {
+    private nonisolated static func selectedTextFromRange(of element: AXUIElement) -> (text: String?, detail: String) {
         var rangeValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXSelectedTextRangeAttribute as CFString, &rangeValue) == .success,
               let rangeValue,
-              CFGetTypeID(rangeValue) == AXValueGetTypeID() else { return nil }
+              CFGetTypeID(rangeValue) == AXValueGetTypeID() else { return (nil, "no selected range") }
         var range = CFRange()
-        guard AXValueGetValue(rangeValue as! AXValue, .cfRange, &range), range.length > 0 else { return nil }
+        guard AXValueGetValue(rangeValue as! AXValue, .cfRange, &range) else { return (nil, "unreadable selected range") }
+        guard range.length > 0 else { return (nil, "empty selected range") }
 
         var stringValue: CFTypeRef?
         if AXUIElementCopyParameterizedAttributeValue(
@@ -94,13 +140,14 @@ enum SelectionReader {
             rangeValue,
             &stringValue
         ) == .success, let text = stringValue as? String, !text.isEmpty {
-            return text
+            return (text, "selected range text")
         }
 
         var wholeValue: CFTypeRef?
         guard AXUIElementCopyAttributeValue(element, kAXValueAttribute as CFString, &wholeValue) == .success,
-              let whole = wholeValue as? String else { return nil }
-        return substring(of: whole, in: range)
+              let whole = wholeValue as? String else { return (nil, "range without text") }
+        guard let sliced = substring(of: whole, in: range) else { return (nil, "range outside text") }
+        return (sliced, "selected range from value")
     }
 
     /// Cuts `range` out of `text`. Accessibility ranges are in UTF-16 units, so a range that would split a character
@@ -133,25 +180,41 @@ enum ClipboardSelection {
         var attempts: Int
     }
 
+    /// What a copy attempt did, for the debug log: the copied text, whether the pasteboard changed at all, and how
+    /// many polls it took to notice.
+    nonisolated struct Outcome: Sendable {
+        let text: String?
+        let changed: Bool
+        let polls: Int
+    }
+
     nonisolated static func read<Snapshot>(_ probe: Probe<Snapshot>) -> String? {
+        outcome(probe).text
+    }
+
+    nonisolated static func outcome<Snapshot>(_ probe: Probe<Snapshot>) -> Outcome {
         let before = probe.changeCount()
         let saved = probe.save()
         probe.copy()
         var copied: String?
+        var changed = false
+        var polls = 0
         for _ in 0..<probe.attempts {
             probe.wait()
+            polls += 1
             if probe.changeCount() != before {
+                changed = true
                 copied = probe.string()
                 break
             }
         }
         // The clipboard is only touched when the copy actually replaced it, so a press in an app with nothing to
         // copy leaves the user's clipboard alone.
-        if probe.changeCount() != before {
+        if changed {
             probe.restore(saved)
         }
-        guard let copied, !copied.isEmpty else { return nil }
-        return copied
+        guard let copied, !copied.isEmpty else { return Outcome(text: nil, changed: changed, polls: polls) }
+        return Outcome(text: copied, changed: changed, polls: polls)
     }
 
     /// What the clipboard held before the probe, so it can be put back afterwards.
@@ -180,10 +243,10 @@ enum ClipboardSelection {
     /// Sends ⌘C to the frontmost app, reads the pasteboard, and puts the previous contents back. All of this happens
     /// off the main thread: waiting there for an app to answer would freeze keyboard input, and the pasteboard can be
     /// used from any thread.
-    nonisolated static func read() -> String? {
+    nonisolated static func readOutcome() -> Outcome {
         let pasteboard = NSPasteboard.general
         let snapshot = snapshot(of: pasteboard)
-        return read(Probe(
+        return outcome(Probe(
             copy: { KeyInjector.copySelection() },
             changeCount: { pasteboard.changeCount },
             string: { pasteboard.string(forType: .string) },

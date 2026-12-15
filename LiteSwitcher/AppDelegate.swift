@@ -54,8 +54,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard let self else { return }
                 let buffer = self.monitor.typedWord
                 self.monitor.resetContext()
+                let activated = (notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
+                    .bundleIdentifier ?? ""
                 DebugLog.write {
-                    "context reset (\(notification.name.rawValue)) buffer=\(buffer.debugDescription)"
+                    "context reset (\(notification.name.rawValue)) app=\(activated) buffer=\(buffer.debugDescription)"
                 }
             }
             .store(in: &subscriptions)
@@ -178,7 +180,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         DebugLog.write {
-            "press source=\(source.id) buffer=\(monitor.typedWord.debugDescription) word=\(word.debugDescription)"
+            let app = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "none"
+            return "press app=\(app) selectionLikely=\(monitor.selectionLikely) source=\(source.id) buffer=\(monitor.typedWord.debugDescription) word=\(word.debugDescription)"
         }
 
         // Typed text is checked first even though a selection takes precedence in principle: a selection can only
@@ -194,15 +197,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         // after a gesture that probably selected something: in an editor ⌘C with a bare cursor copies the line.
         let selectionLikely = monitor.takeSelectionLikely()
         isConverting = true
-        SelectionReader.read(usingClipboardFallback: settings.readSelectionViaClipboard && selectionLikely) { [weak self] selection in
+        SelectionReader.read(usingClipboardFallback: settings.readSelectionViaClipboard && selectionLikely) { [weak self] result in
             guard let self else { return }
+            self.logSelectionRead(result, likely: selectionLikely)
             // The user typed, clicked or switched layouts while the selection was being read: the press is about text
             // that is no longer there, so leave it alone.
             guard self.isCurrent(layout: source, since: generation) else {
+                DebugLog.write {
+                    let layout = KeyboardLayout.current()?.id ?? "none"
+                    return "selection abandoned: generation=\(self.monitor.inputGeneration) (pressed at \(generation)), layout=\(layout) (was \(source.id))"
+                }
                 self.isConverting = false
                 return
             }
-            guard let selection, !selection.isEmpty else {
+            guard let selection = result.text, !selection.isEmpty else {
+                // The gesture is still the best evidence that the user wants the selection converted, so a retry can
+                // use the clipboard fallback again. The next click or key clears it as usual.
+                if selectionLikely {
+                    self.monitor.restoreSelectionLikely()
+                }
                 self.isConverting = false
                 NSSound.beep()
                 return
@@ -223,6 +236,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             KeyInjector.replace(deleting: 0, with: converted) { [weak self] in
                 self?.isConverting = false
             }
+        }
+    }
+
+    /// Writes why a selection read did or did not produce text, for a press that came up empty.
+    private func logSelectionRead(_ result: SelectionReader.ReadResult, likely: Bool) {
+        DebugLog.write {
+            var line = "selection read app=\(result.app) likely=\(likely) allowed=\(result.clipboardFallbackAllowed) source=\(result.source.rawValue) ax=\(result.accessibilityDetail.debugDescription) (\(Int(result.accessibilityDuration * 1000)) ms)"
+            if let clipboard = result.clipboard {
+                let took = result.clipboardDuration.map { " (\(Int($0 * 1000)) ms)" } ?? ""
+                line += " clipboard changed=\(clipboard.changed) polls=\(clipboard.polls) result=\(clipboard.text?.debugDescription ?? "nil")\(took)"
+            } else {
+                line += " clipboard=not tried"
+            }
+            return line
         }
     }
 
