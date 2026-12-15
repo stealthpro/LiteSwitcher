@@ -312,6 +312,58 @@ final class KeyboardMonitorTests: XCTestCase {
         _ = monitor.handle(.flagsChanged, flagsChanged([.maskControl, .maskCommand]))
         _ = monitor.handle(.flagsChanged, flagsChanged([.maskControl, .maskCommand, .maskShift]))
         _ = monitor.handle(.flagsChanged, flagsChanged([.maskControl, .maskCommand]))
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskCommand]))
+        drainMainQueue()
+        XCTAssertEqual(fired, 0)
+    }
+
+    func testModifierOnlyShortcutFiresWhenAnotherModifierWasAlreadyHeld() {
+        let monitor = monitor()
+        var fired = 0
+        monitor.onHotkey = { fired += 1 }
+
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskShift]))
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskShift, .maskControl, .maskCommand]))
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskShift, .maskCommand]))
+        drainMainQueue()
+        XCTAssertEqual(fired, 1)
+    }
+
+    func testCapsLockDoesNotStopTheShortcut() {
+        let monitor = monitor()
+        var fired = 0
+        monitor.onHotkey = { fired += 1 }
+
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskAlphaShift]))
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskAlphaShift, .maskControl, .maskCommand]))
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskAlphaShift, .maskCommand]))
+        drainMainQueue()
+        XCTAssertEqual(fired, 1)
+    }
+
+    func testReleasingAModifierThatWasAlreadyHeldDoesNotCancelTheShortcut() {
+        let monitor = monitor()
+        var fired = 0
+        monitor.onHotkey = { fired += 1 }
+
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskShift]))
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskShift, .maskControl, .maskCommand]))
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskControl, .maskCommand]))
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskCommand]))
+        drainMainQueue()
+        XCTAssertEqual(fired, 1)
+    }
+
+    func testPressingThatModifierAgainCancelsTheShortcut() {
+        let monitor = monitor()
+        var fired = 0
+        monitor.onHotkey = { fired += 1 }
+
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskShift]))
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskShift, .maskControl, .maskCommand]))
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskControl, .maskCommand]))
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskShift, .maskControl, .maskCommand]))
+        _ = monitor.handle(.flagsChanged, flagsChanged([.maskCommand]))
         drainMainQueue()
         XCTAssertEqual(fired, 0)
     }

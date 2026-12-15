@@ -42,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
             .store(in: &subscriptions)
         monitor.onHotkey = { [weak self] in self?.switchLayout() }
+        monitor.diagnosticLog = { message in DebugLog.write(message) }
         // A trackpad app switch, Stage Manager, another space or sleep can move focus without an event the tap sees.
         // The remembered word belongs to the old context; convert nothing from it in the new one.
         let workspaceNotifications = NSWorkspace.shared.notificationCenter
@@ -49,7 +50,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             .merge(with: workspaceNotifications.publisher(for: NSWorkspace.activeSpaceDidChangeNotification))
             .merge(with: workspaceNotifications.publisher(for: NSWorkspace.willSleepNotification))
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.monitor.resetContext() }
+            .sink { [weak self] notification in
+                guard let self else { return }
+                let buffer = self.monitor.typedWord
+                self.monitor.resetContext()
+                DebugLog.write {
+                    "context reset (\(notification.name.rawValue)) buffer=\(buffer.debugDescription)"
+                }
+            }
             .store(in: &subscriptions)
 
         setUpStatusItem()
@@ -94,6 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             SelfTestController.failBeforeRunning("The event tap could not be created. Check the Accessibility permission and run the self-test again.")
         }
         monitor.onHotkey = { [weak self] in self?.switchLayout() }
+        monitor.diagnosticLog = { message in DebugLog.write(message) }
         let controller = SelfTestController(monitor: monitor)
         selfTestController = controller
         controller.start()
@@ -136,6 +145,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         permission.stop()
     }
 
+    /// A recorder left running would suspend the shortcut after the user moved to another application.
+    func applicationDidResignActive(_ notification: Notification) {
+        settings.cancelRecordingHotkey()
+    }
+
     /// A daily check, so a released fix arrives without the user downloading the disk image again. The first check is
     /// delayed: an app that just started has no reason to hit the network before it is idle.
     private func startCheckingForUpdates() {
@@ -152,10 +166,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// Converts the typed word, or the selection, to the other keyboard layout.
     private func switchLayout() {
         // A press that is still reading the selection or the field would fight with the next one over the same text.
-        guard !isConverting else { return }
+        if isConverting {
+            DebugLog.write { "press ignored: a conversion is still in flight" }
+            return
+        }
         let word = monitor.lastWord
         let generation = monitor.inputGeneration
         guard let source = KeyboardLayout.current() else {
+            DebugLog.write { "press ignored: no current keyboard layout" }
             NSSound.beep()
             return
         }

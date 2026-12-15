@@ -21,6 +21,8 @@ final class KeyboardMonitor {
     /// before touching the text: a key or click in the meantime means the press is no longer about what is on screen.
     private(set) var inputGeneration = 0
     var onHotkey: (() -> Void)?
+    /// The app delegates this to the debug log; tests leave the default no-op so they never write the user's log.
+    var diagnosticLog: (() -> String) -> Void = { _ in }
     /// Whether a password field has secure input on. A closure so tests can state the answer themselves.
     var isSecureInputEnabled: () -> Bool = { IsSecureEventInputEnabled() }
 
@@ -28,6 +30,8 @@ final class KeyboardMonitor {
     private var runLoopSource: CFRunLoopSource?
     private var modifierComboHeld = false
     private var modifierComboUsedByKey = false
+    /// Extra modifiers that were already down when the shortcut was armed.
+    private var modifierComboExtras: NSEvent.ModifierFlags = []
 
     init(hotkey: Hotkey) {
         self.hotkey = hotkey
@@ -63,9 +67,11 @@ final class KeyboardMonitor {
     func handle(_ type: CGEventType, _ event: CGEvent) -> Unmanaged<CGEvent>? {
         switch type {
         case .tapDisabledByTimeout:
+            diagnosticLog { "event tap disabled by timeout; re-enabling" }
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
 
         case .tapDisabledByUserInput:
+            diagnosticLog { "event tap disabled by user input; re-enabling if trusted" }
             // Taps are disabled this way when permission is revoked. Re-enabling a revoked tap repeats the cycle and stalls input.
             if AXIsProcessTrusted(), let tap { CGEvent.tapEnable(tap: tap, enable: true) }
 
@@ -111,20 +117,41 @@ final class KeyboardMonitor {
     }
 
     /// Modifier-only shortcuts fire when the first of their keys is released, as long as no other key was pressed
-    /// or extra modifier added while holding them. Returns true when the shortcut has just completed.
-    /// Returns true when the shortcut has just completed. Internal so tests can drive the state machine directly.
+    /// or extra modifier added while holding them. A modifier that was already down when the shortcut was pressed does
+    /// not stop it. Returns true when the shortcut has just completed. Internal so tests can drive it directly.
     func updateModifierCombo(_ held: NSEvent.ModifierFlags) -> Bool {
         let target = hotkey.flags
+        guard !target.isEmpty else { return false }
+        let extras = held.subtracting(target)
+        let targetsHeld = held.intersection(target)
+
         if modifierComboHeld {
-            if !held.subtracting(target).isEmpty {
-                modifierComboUsedByKey = true
-            } else if held != target {
+            if targetsHeld == target {
+                // An extra modifier pressed after the shortcut was armed cancels it; one that was already held does not.
+                if !extras.isSubset(of: modifierComboExtras) {
+                    if !modifierComboUsedByKey {
+                        diagnosticLog { "modifier combo cancelled by a new modifier" }
+                    }
+                    modifierComboUsedByKey = true
+                }
+                // Forget extras that were released, so pressing one again counts as a new one.
+                modifierComboExtras = extras
+            } else {
                 modifierComboHeld = false
-                return !modifierComboUsedByKey && !isSuspended
+                modifierComboExtras = []
+                let fire = !modifierComboUsedByKey && !isSuspended
+                if !fire {
+                    diagnosticLog {
+                        "modifier combo suppressed: usedByKey=\(modifierComboUsedByKey) suspended=\(isSuspended)"
+                    }
+                }
+                return fire
             }
-        } else if held == target {
+        } else if targetsHeld == target {
             modifierComboHeld = true
             modifierComboUsedByKey = false
+            modifierComboExtras = extras
+            diagnosticLog { "modifier combo armed, extras=\(extras.rawValue)" }
         }
         return false
     }
